@@ -1,21 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { createBrowserClient } from "@supabase/ssr";
-import { IconHome, IconGrid, IconCal, IconUser } from "@/components/design/icons";
+import { IconHome, IconUser } from "@/components/design/icons";
 import LensSheen from "@/components/design/LensSheen";
-import { useAdminMode } from "@/lib/useAdminMode";
-
-import { isAdmin as checkIsAdmin } from "@/lib/admin";
-
-function getSupabase() {
-  return createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-  );
-}
 
 type IconProps = { active: boolean };
 
@@ -28,8 +16,7 @@ type Tab = {
 
 const USER_TABS: readonly Tab[] = [
   { href: "/",          label: "home",      Icon: IconHome,  match: (p) => p === "/" },
-  { href: "/contenido", label: "contenido", Icon: IconGrid,  match: (p) => p.startsWith("/contenido") },
-  { href: "/citas",     label: "citas",     Icon: IconCal,   match: (p) => p.startsWith("/citas") },
+  { href: "/rutinas", label: "entrenos", Icon: IconDumbbell, match: (p) => p.startsWith("/rutinas") },
   { href: "/perfil",    label: "perfil",    Icon: IconUser,  match: (p) => p.startsWith("/perfil") },
 ] as const;
 
@@ -39,12 +26,6 @@ const ADMIN_TABS: readonly Tab[] = [
     label: "entrenos",
     Icon: IconDumbbell,
     match: (p) => p.startsWith("/admin/antifragil") || p.startsWith("/admin/entrenos"),
-  },
-  {
-    href: "/admin/alertas",
-    label: "alertas",
-    Icon: IconShield,
-    match: (p) => p.startsWith("/admin/alertas"),
   },
   {
     href: "/admin",
@@ -60,21 +41,8 @@ const ADMIN_TABS: readonly Tab[] = [
   },
 ] as const;
 
-export default function BottomNav() {
+export default function BottomNav({ isAdmin }: { isAdmin: boolean }) {
   const pathname = usePathname();
-  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
-  const [adminMode] = useAdminMode();
-
-  useEffect(() => {
-    let cancelled = false;
-    getSupabase().auth.getSession().then(({ data }) => {
-      if (cancelled) return;
-      setIsAdmin(checkIsAdmin(data.session?.user?.email));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [pathname]);
 
   // Hide on antifragil entreno workflows (builder, edit, live) so the fixed
   // bottom action bar (save/finalize) doesn't get covered by the nav.
@@ -82,10 +50,7 @@ export default function BottomNav() {
     return null;
   }
 
-  if (isAdmin === null) return null; // wait for session
-  // Single source of truth: adminMode from useAdminMode hook (synced via
-  // storage + custom events). Non-admin users always see USER_TABS.
-  const tabs = isAdmin && adminMode ? ADMIN_TABS : USER_TABS;
+  const tabs = isAdmin ? ADMIN_TABS : USER_TABS;
   return <NavShell tabs={tabs} pathname={pathname} />;
 }
 

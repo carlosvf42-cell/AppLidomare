@@ -56,6 +56,7 @@ export default function EntrenoLivePage() {
 
   return (
     <EntrenoLive
+      key={`${userId}:${entrenoId}`}
       userId={userId}
       token={token}
       entrenoId={entrenoId}

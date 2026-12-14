@@ -77,7 +77,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, id: data.user.id });
   } catch (err: any) {
     console.error("Invite route error:", err);
     return NextResponse.json(

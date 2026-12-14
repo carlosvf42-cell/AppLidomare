@@ -42,6 +42,9 @@ export async function GET(request: NextRequest) {
       const isRecovery =
         type === "recovery" ||
         amr?.some((a) => a.method === "recovery");
+      if (type === "invite") {
+        return NextResponse.redirect(new URL("/auth/set-password", requestUrl.origin));
+      }
       if (isRecovery) {
         return NextResponse.redirect(new URL("/auth/update-password", requestUrl.origin));
       }

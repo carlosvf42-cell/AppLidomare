@@ -57,7 +57,7 @@ export default function AdminPage() {
 
   // Invite state
   const [email, setEmail] = useState("");
-  const [inviteAntifragil, setInviteAntifragil] = useState(false);
+  const [inviteAntifragil, setInviteAntifragil] = useState(true);
   const [inviteStatus, setInviteStatus] = useState<"idle" | "ok" | "error">("idle");
   const [inviteMsg, setInviteMsg] = useState("");
   const [isSending, startSend] = useTransition();
@@ -127,16 +127,17 @@ export default function AdminPage() {
           // If marked antifragil, set the flag on the new user (returned id)
           const newUserId = data.user?.id ?? data.id;
           if (inviteAntifragil && newUserId) {
-            await fetch("/api/users", {
+            const marked = await fetch("/api/users", {
               method: "PATCH",
               headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
               body: JSON.stringify({ id: newUserId, is_antifragil: true }),
             });
+            if (!marked.ok) throw new Error("Invitación enviada, pero no se pudo marcar como cliente Antifrágil.");
           }
           setInviteStatus("ok");
           setInviteMsg("Invitación enviada correctamente.");
           setEmail("");
-          setInviteAntifragil(false);
+          setInviteAntifragil(true);
           // Refresh users list
           fetch("/api/users", { headers: { Authorization: `Bearer ${token}` } })
             .then((r) => r.json())

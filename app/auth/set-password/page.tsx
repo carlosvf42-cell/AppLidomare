@@ -55,8 +55,8 @@ export default function SetPasswordPage() {
         return;
       }
 
-      await supabase.auth.signOut();
-      router.push("/login?reset=success");
+      router.replace("/");
+      router.refresh();
     } catch (err) {
       console.error("Error setting password:", err);
       setError("Error inesperado. Inténtalo de nuevo.");

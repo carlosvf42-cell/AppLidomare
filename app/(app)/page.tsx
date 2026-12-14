@@ -1,11 +1,12 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { isAdmin } from "@/lib/admin";
 import { createClient } from "@/lib/supabase/server";
 import GlassCard from "@/components/design/GlassCard";
 import Eyebrow from "@/components/design/Eyebrow";
 import PrimaryBtn from "@/components/design/PrimaryBtn";
 import { IconFlame, IconCheck, IconPlay } from "@/components/design/icons";
 import WellnessHomeCard from "@/components/health/WellnessHomeCard";
-import MonitorizacionCard from "@/components/health/MonitorizacionCard";
 import WorkloadChart from "@/components/health/WorkloadChart";
 import RegistroRapidoButton from "@/components/health/RegistroRapidoButton";
 
@@ -69,6 +70,7 @@ type RutinaActiva = { id: string; nombre: string; rutina_dias: RutinaDiaItem[] }
 export default async function HomePage() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
+  if (isAdmin(user?.email)) redirect("/admin/antifragil");
 
   // ── Dates ─────────────────────────────────────────────────────────────────
   const hoy     = new Date();
@@ -244,8 +246,6 @@ export default async function HomePage() {
           </div>
         </GlassCard>
 
-        {/* ── Monitorización IA ── */}
-        <MonitorizacionCard />
 
         {/* ── Racha ── */}
         <GlassCard variant="light" style={{ padding: "16px 20px" }}>

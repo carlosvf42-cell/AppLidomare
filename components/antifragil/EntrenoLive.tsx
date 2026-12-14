@@ -64,6 +64,9 @@ interface Props {
   blocks: Block[];
 }
 
+type HistorialSerie = { serie: number; peso: number | null; reps: number | null };
+type HistorialEjercicio = { ultima: HistorialSerie[]; record: (HistorialSerie & { fecha: string }) | null };
+
 export default function EntrenoLive({ userId, token, entrenoId, nombre: nombreProp }: Props) {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>("loading");
@@ -98,7 +101,9 @@ export default function EntrenoLive({ userId, token, entrenoId, nombre: nombrePr
   // Histórico "Última vez" del cliente por ejercicio (catalog_id).
   // Lee de series_realizadas (que ya incluye las series migradas de
   // entrenos guiados — se distingue por sesiones.origen).
-  const [historico, setHistorico] = useState<Record<string, { serie: number; peso: number | null; reps: number | null }[]>>({});
+  const [historyError, setHistoryError] = useState(false);
+  const [historyRetry, setHistoryRetry] = useState(0);
+  const [historico, setHistorico] = useState<Record<string, HistorialEjercicio>>({});
 
   const [showAddSheet, setShowAddSheet] = useState(false);
   const [draftBlock, setDraftBlock] = useState<Block | null>(null);
@@ -349,69 +354,45 @@ export default function EntrenoLive({ userId, token, entrenoId, nombre: nombrePr
     };
   }, [userId, token, entrenoId]);
 
-  // Carga "Última vez" del cliente para los catalog_ids de los ejercicios
-  // de fuerza visibles. Tras la unificación, basta con series_realizadas
-  // (incluye ya las series migradas de los antiguos series_fuerza_antifragil).
+  // Solo series realmente completadas, de sesiones finalizadas de este cliente.
   useEffect(() => {
-    const catalogIds = Array.from(
-      new Set(
-        blocks
-          .filter((b): b is FuerzaBlock => b.kind === "fuerza")
-          .flatMap((b) => b.ejercicios.map((e) => e.ejercicio_id))
-          .filter((id): id is string => !!id && !(id in historico))
-      )
-    );
-    if (catalogIds.length === 0) return;
-
+    const catalogIds = [...new Set(blocks.filter((b): b is FuerzaBlock => b.kind === "fuerza")
+      .flatMap(b => b.ejercicios.map(e => e.ejercicio_id))
+      .filter((id): id is string => !!id && !(id in historico)))];
+    if (!catalogIds.length) return;
     let cancelled = false;
     (async () => {
-      const { data: srData } = await supabase
-        .from("series_realizadas")
-        .select("numero_serie, peso, repeticiones, ejercicio_catalogo_id, sesion_id, sesiones!inner(user_id, fecha)")
-        .eq("sesiones.user_id", userId)
-        .in("ejercicio_catalogo_id", catalogIds)
-        .limit(500);
-      if (cancelled) return;
-
-      type Row = { catId: string; sesionKey: string; fecha: string; serie: number; peso: number | null; reps: number | null };
+      setHistoryError(false);
+      type Row = HistorialSerie & { catId: string; sesionKey: string; fecha: string };
       const rows: Row[] = [];
-
-      for (const r of (srData ?? []) as any[]) {
-        const ses = Array.isArray(r.sesiones) ? r.sesiones[0] : r.sesiones;
-        if (!r.ejercicio_catalogo_id || !ses?.fecha) continue;
-        rows.push({
-          catId: r.ejercicio_catalogo_id,
-          sesionKey: r.sesion_id,
-          fecha: ses.fecha,
-          serie: r.numero_serie,
-          peso: r.peso,
-          reps: r.repeticiones,
-        });
+      for (let offset = 0; ; offset += 500) {
+        const { data, error } = await supabase.from("series_realizadas")
+          .select("numero_serie, peso, repeticiones, ejercicio_catalogo_id, sesion_id, sesiones!inner(user_id, fecha, completada)")
+          .eq("sesiones.user_id", userId).eq("sesiones.completada", true).eq("completada", true)
+          .in("ejercicio_catalogo_id", catalogIds).order("id").range(offset, offset + 499);
+        if (cancelled) return;
+        if (error) throw error;
+        for (const r of (data ?? []) as any[]) {
+          const ses = Array.isArray(r.sesiones) ? r.sesiones[0] : r.sesiones;
+          if (!r.ejercicio_catalogo_id || !ses?.fecha) continue;
+          rows.push({ catId: r.ejercicio_catalogo_id, sesionKey: r.sesion_id, fecha: ses.fecha,
+            serie: r.numero_serie, peso: r.peso, reps: r.repeticiones });
+        }
+        if ((data?.length ?? 0) < 500) break;
       }
-
-      const result: Record<string, { serie: number; peso: number | null; reps: number | null }[]> = {};
-      for (const id of catalogIds) result[id] = [];
-      const byCat = new Map<string, Row[]>();
-      for (const r of rows) {
-        if (!byCat.has(r.catId)) byCat.set(r.catId, []);
-        byCat.get(r.catId)!.push(r);
-      }
-      for (const [catId, arr] of byCat) {
-        arr.sort((a, b) => (a.fecha === b.fecha ? a.serie - b.serie : a.fecha < b.fecha ? 1 : -1));
+      const result: Record<string, HistorialEjercicio> = {};
+      for (const id of catalogIds) {
+        const arr = rows.filter(r => r.catId === id);
+        arr.sort((a,b) => b.fecha.localeCompare(a.fecha) || b.sesionKey.localeCompare(a.sesionKey) || a.serie - b.serie);
         const latestKey = arr[0]?.sesionKey;
-        if (!latestKey) continue;
-        result[catId] = arr
-          .filter((r) => r.sesionKey === latestKey)
-          .map((r) => ({ serie: r.serie, peso: r.peso, reps: r.reps }))
-          .sort((a, b) => a.serie - b.serie);
+        const best = arr.filter(r => r.peso != null && r.reps != null && r.reps > 0)
+          .sort((a,b) => (b.peso! - a.peso!) || ((b.reps ?? 0) - (a.reps ?? 0)) || b.fecha.localeCompare(a.fecha))[0];
+        result[id] = { ultima: arr.filter(r => r.sesionKey === latestKey), record: best ?? null };
       }
-      setHistorico((prev) => ({ ...prev, ...result }));
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [blocks, userId, supabase, historico]);
+      if (!cancelled) setHistorico(prev => ({ ...prev, ...result }));
+    })().catch(() => { if (!cancelled) setHistoryError(true); });
+    return () => { cancelled = true; };
+  }, [blocks, userId, supabase, historico, historyRetry]);
 
   async function startSession(wellnessId: string | null) {
     setError(null);
@@ -798,6 +779,7 @@ export default function EntrenoLive({ userId, token, entrenoId, nombre: nombrePr
             </div>
           )}
 
+          {historyError && <p className="text-xs text-amber-300">No se pudo cargar el histórico. <button type="button" onClick={() => setHistoryRetry(n => n + 1)}>Reintentar</button></p>}
           {blocks.map((b, idx) => (
             <BlockTrainer
               key={b.uid}
@@ -1041,7 +1023,7 @@ function BlockTrainer({
   block: Block;
   index: number;
   seriesByEjercicio: Record<string, FuerzaSerie[]>;
-  historico: Record<string, { serie: number; peso: number | null; reps: number | null }[]>;
+  historico: Record<string, HistorialEjercicio>;
   cardioRondas?: CardioRonda[];
   funcionalRegs?: Record<string, FuncionalReg>;
   onFuerzaUpdate: (ejercicioId: string, i: number, patch: Partial<FuerzaSerie>) => void;
@@ -1137,7 +1119,7 @@ function FuerzaTrainer({
 }: {
   block: FuerzaBlock;
   seriesByEjercicio: Record<string, FuerzaSerie[]>;
-  historico: Record<string, { serie: number; peso: number | null; reps: number | null }[]>;
+  historico: Record<string, HistorialEjercicio>;
   onUpdate: (ejercicioId: string, i: number, patch: Partial<FuerzaSerie>) => void;
   onAddSerie: (ejercicioId: string) => void;
   onRemoveSerie: (ejercicioId: string, idx: number) => void;
@@ -1223,7 +1205,7 @@ function FuerzaTrainer({
             >
               + Serie
             </button>
-            {ej.ejercicio_id && historico[ej.ejercicio_id]?.length ? (
+            {ej.ejercicio_id && historico[ej.ejercicio_id]?.ultima.length ? (
               <div
                 className="flex items-center gap-1.5"
                 style={{
@@ -1239,11 +1221,16 @@ function FuerzaTrainer({
                 </svg>
                 <span>
                   Última vez:{" "}
-                  {historico[ej.ejercicio_id].slice(0, 3).map(formatHistorialSerie).join(" · ")}
-                  {historico[ej.ejercicio_id].length > 3 ? " …" : ""}
+                  {historico[ej.ejercicio_id].ultima.slice(0, 3).map(formatHistorialSerie).join(" · ")}
+                  {historico[ej.ejercicio_id].ultima.length > 3 ? " …" : ""}
                 </span>
               </div>
             ) : null}
+            {ej.ejercicio_id && historico[ej.ejercicio_id]?.record && (
+              <div style={{ color: "#2abfbf", fontFamily: FONT_TEXT, fontSize: 12, paddingTop: 4 }}>
+                Récord: {formatHistorialSerie(historico[ej.ejercicio_id].record!)} · {historico[ej.ejercicio_id].record!.fecha}
+              </div>
+            )}
           </div>
         );
       })}

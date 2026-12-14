@@ -8,7 +8,6 @@ import type { User } from "@supabase/supabase-js";
 import GlassCard from "@/components/design/GlassCard";
 import { IconArrow } from "@/components/design/icons";
 import ProgresoSection from "@/components/ProgresoSection";
-import { useAdminMode } from "@/lib/useAdminMode";
 
 import { isAdmin } from "@/lib/admin";
 
@@ -33,7 +32,6 @@ export default function PerfilPage() {
   const [loading, setLoading] = useState(true);
   const [healthEstado, setHealthEstado] = useState<HealthEstado | null>(null);
   const [healthLoaded, setHealthLoaded] = useState(false);
-  const [, setAdminMode] = useAdminMode();
 
   useEffect(() => {
     const supabase = createClient();
@@ -173,7 +171,6 @@ export default function PerfilPage() {
           <button
             type="button"
             onClick={() => {
-              setAdminMode(true);
               router.push("/admin/antifragil");
             }}
             className="block w-full ds-pressable"

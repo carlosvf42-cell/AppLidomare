@@ -62,8 +62,8 @@ export default function UpdatePasswordPage() {
     if (error) {
       setError("Error al actualizar. Intenta de nuevo.");
     } else {
-      await supabase.auth.signOut();
-      router.push("/login?reset=success");
+      router.replace("/");
+      router.refresh();
     }
     setLoading(false);
   }

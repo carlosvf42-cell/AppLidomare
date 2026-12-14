@@ -27,7 +27,7 @@ export async function proxy(request: NextRequest) {
             supabaseResponse.cookies.set(name, value, options)
           );
           // Prevent CDN caching of responses that carry auth cookies.
-          Object.entries(headers).forEach(([key, value]) =>
+          Object.entries(headers ?? {}).forEach(([key, value]) =>
             supabaseResponse.headers.set(key, value)
           );
         },
@@ -54,14 +54,20 @@ export async function proxy(request: NextRequest) {
   if (!user && !isPublic) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
-    return NextResponse.redirect(url);
+    const redirectResponse = NextResponse.redirect(url);
+    for (const cookie of supabaseResponse.cookies.getAll()) redirectResponse.cookies.set(cookie);
+    redirectResponse.headers.set("Cache-Control", "no-store");
+    return redirectResponse;
   }
 
   // Authenticated + on /login (but not /auth/*) → send home
   if (user && pathname.startsWith("/login")) {
     const url = request.nextUrl.clone();
     url.pathname = "/";
-    return NextResponse.redirect(url);
+    const redirectResponse = NextResponse.redirect(url);
+    for (const cookie of supabaseResponse.cookies.getAll()) redirectResponse.cookies.set(cookie);
+    redirectResponse.headers.set("Cache-Control", "no-store");
+    return redirectResponse;
   }
 
   return supabaseResponse;

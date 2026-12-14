@@ -18,7 +18,7 @@ function LoginForm() {
     if (!email) return;
     const supabase = createClient();
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: "https://app-lidomare.vercel.app/auth/callback?type=recovery",
+      redirectTo: `${window.location.origin}/auth/callback?type=recovery`,
     });
     if (error) {
       alert("Error: " + error.message);
@@ -56,10 +56,14 @@ function LoginForm() {
     setError(null);
     startTransition(async () => {
       const supabase = createClient();
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) { setError("Email o contraseña incorrectos."); return; }
-      router.push("/");
-      router.refresh();
+      try {
+        const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        if (error) { setError("No se pudo acceder. Comprueba tus datos o recupera tu contraseña."); return; }
+        router.replace("/");
+        router.refresh();
+      } catch {
+        setError("No se pudo conectar. Comprueba tu conexión e inténtalo de nuevo.");
+      }
     });
   }
 
