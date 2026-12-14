@@ -60,7 +60,7 @@ Archivos:
 - `app/.well-known/oauth-protected-resource/**`
 - `app/oauth/consent/page.tsx`
 - `app/api/oauth/acceso/route.ts`
-- `supabase/migrations/20261214130000_mcp_solo_lectura.sql`
+- `docs/migraciones-pendientes/20261214130000_mcp_solo_lectura.sql` (fuera de `supabase/migrations/` a propósito: no se aplica sola)
 
 ## Pruebas locales (sin red ni datos reales)
 

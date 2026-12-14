@@ -95,7 +95,7 @@ insert into public.wellness_entries (user_id, dolor) values ('${PG_IDS.a}', 3);
 `;
 
 function migration(name: string) {
-  return readFileSync(join(process.cwd(), "supabase", "migrations", name), "utf8");
+  return readFileSync(join(process.cwd(), "docs", "migraciones-pendientes", name), "utf8");
 }
 
 export async function createPgSupabase(): Promise<PGlite> {

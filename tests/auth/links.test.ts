@@ -38,7 +38,7 @@ describe("enlaces y redirecciones seguras", () => {
     for (const bad of ["https://evil.test", "//evil.test", "/\\evil.test", "javascript:alert(1)", "/login?next=/x", "/x\r\nSet-Cookie: a"]) {
       expect(safeNextPath(bad)).toBe("/");
     }
-    expect(safeNextPath("/oauth/consent?authorization_id=abc")).toBe("/oauth/consent?authorization_id=abc");
+    expect(safeNextPath("/admin/antifragil?iniciar=1")).toBe("/admin/antifragil?iniciar=1");
   });
   it("siteUrl ignora valores no https y quita la barra final", () => {
     expect(siteUrl({ NEXT_PUBLIC_SITE_URL: "https://app.example.test/" })).toBe("https://app.example.test");
@@ -66,9 +66,9 @@ describe("proxyDecision", () => {
     expect(d("/auth/callback", true)).toEqual({ action: "next" });
   });
   it("sin sesión → login conservando destino interno", () => {
-    expect(d("/oauth/consent", false, "?authorization_id=x")).toEqual({
+    expect(d("/progreso", false, "?desde=2026-01-01")).toEqual({
       action: "redirect",
-      to: "/login?next=%2Foauth%2Fconsent%3Fauthorization_id%3Dx",
+      to: "/login?next=%2Fprogreso%3Fdesde%3D2026-01-01",
     });
     expect(d("/", false)).toEqual({ action: "redirect", to: "/login" });
   });
@@ -77,7 +77,7 @@ describe("proxyDecision", () => {
     expect(d("/login", true, "", "/admin/antifragil")).toEqual({ action: "redirect", to: "/admin/antifragil" });
   });
   it("rutas públicas", () => {
-    for (const p of ["/login", "/auth/confirm", "/auth/set-password", "/auth/update-password", "/.well-known/oauth-protected-resource"]) {
+    for (const p of ["/login", "/auth/confirm", "/auth/set-password", "/auth/update-password", "/citas/asesoramiento", "/.well-known/oauth-protected-resource"]) {
       expect(d(p, false)).toEqual({ action: "next" });
     }
   });
