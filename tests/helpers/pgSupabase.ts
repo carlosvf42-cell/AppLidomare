@@ -31,6 +31,7 @@ const BASE = `
 create role anon nologin;
 create role authenticated nologin;
 create role service_role nologin bypassrls;
+create role authenticator noinherit login;
 create schema auth;
 create table auth.users (id uuid primary key, email text);
 create function auth.jwt() returns jsonb language sql stable as $$
@@ -73,6 +74,25 @@ create policy own_wellness on public.wellness_entries for all to authenticated u
 
 grant select, insert, update, delete on all tables in schema public to authenticated;
 grant all on all tables in schema public to service_role;
+
+-- Réplica de un RIESGO típico (no del código real, cuyo cuerpo no está en el
+-- repo): función SECURITY DEFINER que no comprueba quién pregunta.
+create function public.get_acwr(p_user_id uuid) returns numeric language sql stable security definer set search_path = public as $$
+  select coalesce(sum(duracion_minutos * coalesce(rpe, 0)), 0)::numeric from public.sesiones where user_id = p_user_id and completada
+$$;
+grant execute on function public.get_acwr(uuid) to anon, authenticated;
+-- Vista sin security_invoker: se lee con permisos del propietario (sin RLS).
+create view public.v_resumen_sesiones as select user_id, count(*)::int as n from public.sesiones group by user_id;
+grant select on public.v_resumen_sesiones to authenticated;
+
+create schema storage;
+create table storage.buckets (id text primary key, public boolean default false);
+create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text, name text, owner uuid);
+alter table storage.objects enable row level security;
+create policy own_objects on storage.objects for all to authenticated using (owner = auth.uid()) with check (owner = auth.uid());
+grant usage on schema storage to anon, authenticated, service_role;
+grant select, insert, update, delete on storage.objects to authenticated;
+grant select on storage.buckets to authenticated;
 `;
 
 const SEED = `
@@ -98,12 +118,14 @@ function migration(name: string) {
   return readFileSync(join(process.cwd(), "docs", "migraciones-pendientes", name), "utf8");
 }
 
-export async function createPgSupabase(): Promise<PGlite> {
+export async function createPgSupabase(opts: { mcp?: boolean; acwrFix?: boolean } = {}): Promise<PGlite> {
   const db = new PGlite();
   await db.exec(BASE);
   await db.exec(migration("20261214120000_notas_entrenador.sql"));
-  await db.exec(migration("20261214130000_mcp_solo_lectura.sql"));
+  if (opts.mcp !== false) await db.exec(migration("20261214130000_mcp_solo_lectura.sql"));
+  if (opts.acwrFix) await db.exec(migration("20261214140000_get_acwr_seguro.sql"));
   await db.exec(SEED);
+  await db.exec(`insert into storage.objects (bucket_id, name, owner) values ('fotos', 'a.jpg', '${PG_IDS.a}')`);
   await db.exec(`insert into public.notas_entrenador (cliente_id, autor_id, texto) values ('${PG_IDS.a}', '${PG_IDS.coach}', 'NOTA-PRIVADA-ENTRENADOR')`);
   return db;
 }
@@ -116,6 +138,16 @@ export async function asRole<T>(db: PGlite, claims: Claims, fn: (tx: Transaction
     await tx.query("select set_config('request.jwt.claims', $1, true)", [claims ? JSON.stringify(claims) : ""]);
     await tx.exec(claims ? "set local role authenticated" : "set local role anon");
     return fn(tx);
+  });
+}
+
+/** Simula una petición PostgREST: claims + request.path, pasando por mcp_pre_request(). */
+export async function viaApi<T = Record<string, unknown>>(db: PGlite, claims: Claims, path: string, sql: string, params: unknown[] = []): Promise<T[]> {
+  return db.transaction(async (tx) => {
+    await tx.query("select set_config('request.jwt.claims', $1, true), set_config('request.path', $2, true)", [claims ? JSON.stringify(claims) : "", path]);
+    await tx.exec(claims ? "set local role authenticated" : "set local role anon");
+    await tx.query("select public.mcp_pre_request()");
+    return (await tx.query<T>(sql, params)).rows;
   });
 }
 

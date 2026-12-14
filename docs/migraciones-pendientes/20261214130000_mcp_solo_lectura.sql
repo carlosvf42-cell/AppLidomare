@@ -167,7 +167,7 @@ grant execute on function public.mcp_mis_series(date, date) to authenticated;
 -- 4. Contención de tokens OAuth en TODAS las tablas de public.
 --    Reaplicable: select public.mcp_apply_guards(); tras crear tablas nuevas.
 create or replace function public.mcp_apply_guards()
-returns text[]
+returns jsonb
 language plpgsql
 security invoker
 set search_path = ''
@@ -175,6 +175,8 @@ as $$
 declare
   t record;
   sin_rls text[] := array[]::text[];
+  vistas text[] := array[]::text[];
+  definer text[] := array[]::text[];
   no_oauth constant text := 'coalesce((select auth.jwt()) ->> ''client_id'', '''') = ''''';
 begin
   for t in
@@ -198,14 +200,88 @@ begin
     execute format('create policy mcp_oauth_no_update on public.%I as restrictive for update to authenticated using (%s) with check (%s)', t.relname, no_oauth, no_oauth);
     execute format('create policy mcp_oauth_no_delete on public.%I as restrictive for delete to authenticated using (%s)', t.relname, no_oauth);
   end loop;
-  if cardinality(sin_rls) > 0 then
-    raise warning 'Tablas de public SIN RLS (los tokens OAuth no quedan contenidos en ellas): %', sin_rls;
+  -- Storage: los tokens OAuth no leen ni escriben archivos.
+  if to_regclass('storage.objects') is not null then
+    execute 'drop policy if exists mcp_oauth_no_storage on storage.objects';
+    execute format('create policy mcp_oauth_no_storage on storage.objects as restrictive for all to authenticated using (%s) with check (%s)', no_oauth, no_oauth);
   end if;
-  return sin_rls;
+
+  -- Lo que las políticas NO contienen: se informa para revisarlo.
+  select coalesce(array_agg(c.relname::text order by c.relname), array[]::text[]) into vistas
+  from pg_catalog.pg_class c
+  join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+  where n.nspname = 'public' and c.relkind in ('v', 'm')
+    and not coalesce(c.reloptions @> array['security_invoker=true'] or c.reloptions @> array['security_invoker=on'], false);
+
+  select coalesce(array_agg(p.oid::regprocedure::text order by p.proname), array[]::text[]) into definer
+  from pg_catalog.pg_proc p
+  join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.prosecdef
+    and p.proname not in ('mcp_access_ok', 'mcp_access_allowed')
+    and (has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('anon', p.oid, 'execute'));
+
+  if cardinality(sin_rls) > 0 then
+    raise warning 'Tablas de public SIN RLS (las políticas no contienen los tokens OAuth en ellas): %', sin_rls;
+  end if;
+  if cardinality(vistas) > 0 then
+    raise warning 'Vistas de public sin security_invoker (se leen con permisos del propietario): %', vistas;
+  end if;
+  if cardinality(definer) > 0 then
+    raise warning 'Funciones SECURITY DEFINER ejecutables por usuarios (revisar que filtren por auth.uid()): %', definer;
+  end if;
+  return jsonb_build_object('tablas_sin_rls', sin_rls, 'vistas_sin_invoker', vistas, 'funciones_definer', definer);
 end;
 $$;
 revoke all on function public.mcp_apply_guards() from public, anon, authenticated;
 
 select public.mcp_apply_guards();
+
+-- 5. Segunda barrera en la API: PostgREST ejecuta esta función antes de
+--    CADA petición (tablas, vistas, RPC, GraphQL). Un token OAuth solo puede
+--    llamar a las tres funciones MCP; todo lo demás → 403. Cubre lo que las
+--    políticas no cubren (vistas, funciones SECURITY DEFINER como get_acwr).
+create or replace function public.mcp_pre_request()
+returns void
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  cid text := coalesce((select auth.jwt()) ->> 'client_id', '');
+  ruta text := coalesce(current_setting('request.path', true), '');
+begin
+  if cid = '' then
+    return; -- sesiones normales de la app: sin cambios
+  end if;
+  if ruta in ('/rpc/mcp_access_ok', '/rpc/mcp_mis_sesiones', '/rpc/mcp_mis_series') then
+    return;
+  end if;
+  raise sqlstate 'PGRST' using
+    message = json_build_object('code', 'MCP_SOLO_LECTURA', 'message', 'Este token solo puede usar las funciones MCP de lectura')::text,
+    detail = json_build_object('status', 403, 'headers', json_build_object())::text;
+end;
+$$;
+grant execute on function public.mcp_pre_request() to anon, authenticated;
+
+-- Activación de la barrera: solo si no hay otra función de pre-request
+-- configurada (si la hay, se aborta para combinarlas a mano).
+do $$
+declare
+  actual text;
+begin
+  if not exists (select 1 from pg_catalog.pg_roles where rolname = 'authenticator') then
+    raise warning 'No existe el rol authenticator: configura pgrst.db_pre_request a mano';
+    return;
+  end if;
+  select substr(c, length('pgrst.db_pre_request=') + 1) into actual
+  from pg_catalog.pg_roles r, unnest(coalesce(r.rolconfig, array[]::text[])) c
+  where r.rolname = 'authenticator' and c like 'pgrst.db_pre_request=%';
+  if actual is not null and actual <> 'public.mcp_pre_request' then
+    raise exception 'authenticator ya usa pgrst.db_pre_request=%: combinar a mano antes de aplicar', actual;
+  end if;
+  alter role authenticator set pgrst.db_pre_request = 'public.mcp_pre_request';
+end;
+$$;
+notify pgrst, 'reload config';
 
 commit;
