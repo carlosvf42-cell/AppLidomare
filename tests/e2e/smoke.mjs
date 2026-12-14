@@ -218,6 +218,19 @@ try {
     const otro = await (await get(`/api/admin/antifragil/${IDS.clientB}/notas`, { token: "tok-trainer" })).json();
     eq(otro.notas.length, 0, "las notas de A no aparecen en B");
   });
+  await check("MCP desactivado por defecto: /api/mcp y metadatos → 404", async () => {
+    const r = await fetch(`${BASE}/api/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer tok-a" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    eq(r.status, 404, "/api/mcp");
+    eq((await get("/.well-known/oauth-protected-resource/api/mcp")).status, 404, "metadatos");
+    eq((await get("/.well-known/oauth-protected-resource")).status, 404, "metadatos raíz");
+  });
+  await check("consentimiento OAuth: exige sesión (vuelve tras login); con MCP apagado no autoriza", async () => {
+    eq(loc(await get("/oauth/consent?authorization_id=abc")), "/login?next=%2Foauth%2Fconsent%3Fauthorization_id%3Dabc");
+    eq((await get("/oauth/consent?authorization_id=abc", { cookie: "tok-a" })).status, 200);
+    const j = await (await get("/api/oauth/acceso?client_id=cli-x", { token: "tok-a" })).json();
+    eq(JSON.stringify(j), JSON.stringify({ enabled: false, allowed: false }));
+    eq((await get("/api/oauth/acceso?client_id=cli-x")).status, 401, "anónimo");
+  });
   await check("no se invoca ninguna función de IA", async () => {
     eq(world.functionCalls ?? 0, 0);
   });
