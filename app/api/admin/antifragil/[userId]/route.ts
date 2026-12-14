@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireTrainerForClient } from "@/lib/auth/guards";
+import { getActiveTrainerSessionsSafe } from "@/lib/antifragil/activeSessions";
 
 
 
@@ -18,7 +19,7 @@ export async function GET(
     }
 
     const supabase = auth.value.db;
-    const [userRes, profileRes, entrenosRes, sesionesRes, abiertaRes] = await Promise.all([
+    const [userRes, profileRes, entrenosRes, sesionesRes, activas] = await Promise.all([
       supabase.auth.admin.getUserById(userId),
       supabase
         .from("user_profiles")
@@ -38,16 +39,9 @@ export async function GET(
         .eq("origen", "admin")
         .eq("completada", true)
         .order("fecha", { ascending: false })
-        .limit(5),
-      supabase
-        .from("sesiones")
-        .select("id, entreno_id, created_at")
-        .eq("user_id", userId)
-        .eq("origen", "admin")
-        .eq("completada", false)
         .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle(),
+        .limit(5),
+      getActiveTrainerSessionsSafe(supabase, [userId]),
     ]);
 
     if (userRes.error || !userRes.data?.user) {
@@ -103,10 +97,8 @@ export async function GET(
       },
       entrenos,
       sesiones,
-      sesion_activa: abiertaRes.data
-        ? { sesion_id: abiertaRes.data.id, entreno_id: abiertaRes.data.entreno_id, desde: abiertaRes.data.created_at }
-        : null,
-    });
+      sesion_activa: activas.get(userId) ?? null,
+    }, { headers: { "Cache-Control": "no-store" } });
   } catch (err: any) {
     return NextResponse.json({ error: err?.message ?? "Error desconocido" }, { status: 500 });
   }

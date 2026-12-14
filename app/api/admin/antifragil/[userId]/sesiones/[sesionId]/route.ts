@@ -13,8 +13,14 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ userId:
   if (!auth.ok) return auth.response;
   if (!isUuid(sesionId)) return NextResponse.json({ error: "Sesión no encontrada" }, { status: 404 });
   const db = auth.value.db;
-  const { data: ses } = await db.from("sesiones").select("id, user_id, fecha, completada").eq("id", sesionId).maybeSingle();
-  if (!ses || ses.user_id !== userId || !ses.completada) return NextResponse.json({ error: "Sesión no encontrada" }, { status: 404 });
+  const { data: ses, error: sesError } = await db.from("sesiones").select("id, user_id, fecha, completada, entreno_id, origen").eq("id", sesionId).maybeSingle();
+  if (sesError) return NextResponse.json({ error: "No se pudo verificar la sesión" }, { status: 500 });
+  if (!ses || ses.user_id !== userId) return NextResponse.json({ error: "Sesión no encontrada" }, { status: 404 });
+  if (new URL(request.url).searchParams.get("estado") === "1") {
+    if (ses.origen !== "admin") return NextResponse.json({ error: "Sesión no encontrada" }, { status: 404 });
+    return NextResponse.json({ completada: ses.completada, entreno_id: ses.entreno_id }, { headers: { "Cache-Control": "no-store" } });
+  }
+  if (!ses.completada) return NextResponse.json({ error: "Sesión no encontrada" }, { status: 404 });
   const { data, error } = await db
     .from("series_realizadas")
     .select("ejercicio_catalogo_id, numero_serie, peso, repeticiones, completada")

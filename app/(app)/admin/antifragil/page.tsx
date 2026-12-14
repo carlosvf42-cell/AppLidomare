@@ -237,7 +237,7 @@ export default function AntifragilListPage() {
                 return (
                   <Link
                     key={s.id}
-                    href={`/admin/antifragil/${s.user_id}`}
+                    href={`/admin/antifragil/${s.user_id}/sesion/${s.id}?volver=panel`}
                     className="block rounded-2xl px-4 py-3.5"
                     style={{ ...GLASS, textDecoration: "none" }}
                   >

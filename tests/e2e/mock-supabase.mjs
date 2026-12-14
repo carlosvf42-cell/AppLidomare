@@ -42,7 +42,9 @@ export function createWorld(trainerEmail) {
   const tables = {
     user_profiles: [perfil(IDS.clientA, true), perfil(IDS.clientB, true), perfil(IDS.outsider, false)],
     sesiones: [
-      { id: "51515151-5151-4515-8515-515151515151", user_id: IDS.clientA, entreno_id: "e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1", origen: "admin", completada: false, fecha: "2026-12-10", created_at: "2026-12-10T10:00:00Z" },
+      { id: "51515151-5151-4515-8515-515151515151", user_id: IDS.clientA, entreno_id: "e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1", origen: "admin", completada: false, fecha: "2026-12-10", created_at: new Date(Date.now() - 10 * 60_000).toISOString() },
+      // Huérfana antigua (entreno abandonado): no debe mostrar «Reanudar».
+      { id: "52525252-5252-4525-8525-525252525252", user_id: IDS.clientB, entreno_id: "e3e3e3e3-e3e3-4e3e-8e3e-e3e3e3e3e3e3", origen: "admin", completada: false, fecha: "2026-10-01", created_at: "2026-10-01T10:00:00Z" },
       // Históricos ficticios (completados) para estadísticas e histórico en vivo.
       { id: FIX.sesA1, user_id: IDS.clientA, entreno_id: FIX.entA, origen: "admin", completada: true, fecha: "2026-11-02", duracion_minutos: 60, rpe: 7, created_at: "2026-11-02T10:00:00Z" },
       { id: FIX.sesA2, user_id: IDS.clientA, entreno_id: FIX.entA, origen: "admin", completada: true, fecha: "2026-11-09", duracion_minutos: 55, rpe: 8, created_at: "2026-11-09T10:00:00Z" },
@@ -51,6 +53,7 @@ export function createWorld(trainerEmail) {
     entrenos_antifragil: [
       { id: "e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1", user_id: IDS.clientA, nombre: "Abierto", estado: "programado", created_at: "2026-12-10T09:00:00Z" },
       { id: FIX.entA, user_id: IDS.clientA, nombre: "Torso", estado: "completado", created_at: "2026-11-01T09:00:00Z" },
+      { id: "e3e3e3e3-e3e3-4e3e-8e3e-e3e3e3e3e3e3", user_id: IDS.clientB, nombre: "Abandonado", estado: "programado", created_at: "2026-10-01T09:00:00Z" },
     ],
     bloques_fuerza: [{ id: FIX.bfA, entreno_id: FIX.entA, orden: 0, nombre: null, nota_admin: null }],
     ejercicios_fuerza: [{ id: FIX.efA, bloque_id: FIX.bfA, orden: 0, ejercicio_id: FIX.catPress, nombre_ejercicio: "Press banca", series_objetivo: 3, reps_objetivo: 8 }],

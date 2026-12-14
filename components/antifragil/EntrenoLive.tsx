@@ -335,6 +335,36 @@ export default function EntrenoLive({ userId, token, entrenoId, nombre: nombrePr
         // restauramos lo marcado y reutilizamos la sesión ya creada.
         // Va DESPUÉS de applyLoadedBlocks: éste sólo rellena claves vacías.
         const draft = loadLiveDraft(entrenoId, userId);
+        // La sesión del borrador ya no existe en el servidor: se conserva lo
+        // marcado y, al empezar, se crea una sesión nueva para guardarlo.
+        let sesionPerdida = false;
+        if (draft && draft.sesionId) {
+          // Si se guardó desde otro dispositivo, no restaurar ni volver a guardar un borrador obsoleto.
+          try {
+            const statusRes = await fetch(`/api/admin/antifragil/${userId}/sesiones/${draft.sesionId}?estado=1`, { headers: { Authorization: `Bearer ${await getToken()}` }, cache: "no-store" });
+            if (cancelled) return;
+            if (statusRes.ok) {
+              const state = await statusRes.json();
+              if (cancelled) return;
+              if (state.entreno_id !== entrenoId) sesionPerdida = true;
+              else if (state.completada === true) { clearLiveDraft(entrenoId); router.replace(`/admin/antifragil/${userId}/sesion/${draft.sesionId}`); return; }
+            } else if (statusRes.status === 404) {
+              sesionPerdida = true;
+            } else if (statusRes.status === 401 || statusRes.status === 403) {
+              setError("No se pudo verificar el borrador (sesión caducada). Vuelve a entrar; lo marcado se conserva en este dispositivo."); return;
+            }
+          } catch { /* sin conexión: conservar la recuperación local */ }
+        }
+        if (draft && draft.sesionId && sesionPerdida) {
+          setSeriesByEjercicio((prev) => ({ ...prev, ...(draft.seriesByEjercicio as Record<string, FuerzaSerie[]>) }));
+          setRondasByBlock((prev) => ({ ...prev, ...(draft.rondasByBlock as Record<string, CardioRonda[]>) }));
+          setRegistrosByBlock((prev) => ({ ...prev, ...(draft.registrosByBlock as Record<string, Record<string, FuncionalReg>>) }));
+          setRpe(draft.rpe);
+          setComentario(draft.comentario ?? "");
+          setRestored(true);
+          setPhase("wellness-gate");
+          return;
+        }
         if (draft && draft.sesionId) {
           setSeriesByEjercicio((prev) => ({ ...prev, ...(draft.seriesByEjercicio as Record<string, FuerzaSerie[]>) }));
           setRondasByBlock((prev) => ({ ...prev, ...(draft.rondasByBlock as Record<string, CardioRonda[]>) }));
