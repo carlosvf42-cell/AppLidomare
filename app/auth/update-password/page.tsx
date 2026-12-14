@@ -19,9 +19,9 @@ export default function UpdatePasswordPage() {
 
     const checkSession = async () => {
       attempts++;
-      const { data: { session } } = await supabase.auth.getSession();
+      const { data: { user } } = await supabase.auth.getUser();
 
-      if (session) {
+      if (user) {
         setReady(true);
         return;
       }
@@ -29,7 +29,7 @@ export default function UpdatePasswordPage() {
       if (attempts < maxAttempts) {
         setTimeout(checkSession, 500);
       } else {
-        setError("Link inválido o expirado. Solicita uno nuevo.");
+        setError("Enlace inválido o caducado. Solicita uno nuevo desde «Olvidé mi contraseña».");
       }
     };
 

@@ -22,14 +22,12 @@ export default function SetPasswordPage() {
   // If the user lands here directly without going through the invite
   // flow, redirect them to login with an explanatory message.
   useEffect(() => {
+    // getUser() valida el token con el servidor (getSession solo lee local).
     getSupabase()
-      .auth.getSession()
-      .then(({ data: { session } }) => {
-        if (!session) {
-          router.replace("/login?expired=1");
-        } else {
-          setReady(true);
-        }
+      .auth.getUser()
+      .then(({ data: { user } }) => {
+        if (!user) router.replace("/login?expired=1");
+        else setReady(true);
       });
   }, [router]);
 
@@ -55,6 +53,8 @@ export default function SetPasswordPage() {
         return;
       }
 
+      // La sesión de la invitación sigue siendo válida: se entra directamente
+      // (el servidor decide el destino según el rol) sin volver a pedir login.
       router.replace("/");
       router.refresh();
     } catch (err) {

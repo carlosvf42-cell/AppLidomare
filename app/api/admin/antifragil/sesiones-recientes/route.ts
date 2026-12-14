@@ -1,33 +1,22 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
+import { requireTrainer } from "@/lib/auth/guards";
 
-import { isAdmin } from "@/lib/admin";
 
-function getAdminClient(): SupabaseClient {
-  return createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } }
-  );
-}
 
-async function verifyAdmin(request: NextRequest): Promise<boolean> {
-  const authHeader = request.headers.get("authorization");
-  if (!authHeader?.startsWith("Bearer ")) return false;
-  const token = authHeader.slice(7);
-  const { data } = await getAdminClient().auth.getUser(token);
-  return isAdmin(data.user?.email);
-}
 
 export async function GET(request: NextRequest) {
-  if (!(await verifyAdmin(request))) {
-    return NextResponse.json({ error: "No autorizado" }, { status: 403 });
-  }
+  const auth = await requireTrainer(request);
+  if (!auth.ok) return auth.response;
   try {
-    const supabase = getAdminClient();
+    const supabase = auth.value.db;
+    // Solo clientes Antifrágil (la autorización no depende del filtro de la UI).
+    const { data: perfiles } = await supabase.from("user_profiles").select("user_id").eq("is_antifragil", true);
+    const clienteIds = ((perfiles ?? []) as Array<{ user_id: string }>).map((p) => p.user_id);
+    if (clienteIds.length === 0) return NextResponse.json({ sesiones: [] });
     const { data: sesiones, error } = await supabase
       .from("sesiones")
       .select("id, user_id, fecha, rpe, duracion_minutos, tipo_resumen, entreno_id, entrenos_antifragil:entreno_id(nombre)")
+      .in("user_id", clienteIds)
       .eq("origen", "admin")
       .eq("completada", true)
       .order("fecha", { ascending: false })

@@ -1,24 +1,9 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
+import { requireTrainerForClient } from "@/lib/auth/guards";
 
-import { isAdmin } from "@/lib/admin";
 
-function getAdminClient(): SupabaseClient {
-  return createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } }
-  );
-}
 
-async function verifyAdmin(request: NextRequest): Promise<{ ok: boolean; adminId?: string }> {
-  const authHeader = request.headers.get("authorization");
-  if (!authHeader?.startsWith("Bearer ")) return { ok: false };
-  const token = authHeader.slice(7);
-  const { data } = await getAdminClient().auth.getUser(token);
-  if (!data.user || !isAdmin(data.user.email)) return { ok: false };
-  return { ok: true, adminId: data.user.id };
-}
 
 type FuerzaEjercicioBody = {
   orden: number;
@@ -87,21 +72,24 @@ export async function POST(
   request: NextRequest,
   ctx: { params: Promise<{ userId: string }> }
 ) {
-  const auth = await verifyAdmin(request);
-  if (!auth.ok) return NextResponse.json({ error: "No autorizado" }, { status: 403 });
+  const auth = await requireTrainerForClient(request, (await ctx.params).userId);
+  if (!auth.ok) return auth.response;
 
   try {
     const { userId } = await ctx.params;
     if (!userId) return NextResponse.json({ error: "userId requerido" }, { status: 400 });
 
     const body = (await request.json()) as CreateBody;
-    const supabase = getAdminClient();
+    if (!["borrador", "programado"].includes(body.estado) || !Array.isArray(body.bloques)) {
+      return NextResponse.json({ error: "Datos de entreno no válidos" }, { status: 400 });
+    }
+    const supabase = auth.value.db;
 
     const { data: entreno, error: entrenoErr } = await supabase
       .from("entrenos_antifragil")
       .insert({
         user_id: userId,
-        created_by: auth.adminId!,
+        created_by: auth.value.user.id,
         nombre: body.nombre,
         estado: body.estado,
       })

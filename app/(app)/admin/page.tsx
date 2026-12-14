@@ -120,22 +120,18 @@ export default function AdminPage() {
         const res = await fetch("/api/invite", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ email: email.trim() }),
+          // El servidor da de alta al cliente con el id que devuelve Supabase
+          // Auth (idempotente); el navegador no manda ids.
+          body: JSON.stringify({ email: email.trim(), antifragil: inviteAntifragil }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (res.ok) {
-          // If marked antifragil, set the flag on the new user (returned id)
-          const newUserId = data.user?.id ?? data.id;
-          if (inviteAntifragil && newUserId) {
-            const marked = await fetch("/api/users", {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-              body: JSON.stringify({ id: newUserId, is_antifragil: true }),
-            });
-            if (!marked.ok) throw new Error("Invitación enviada, pero no se pudo marcar como cliente Antifrágil.");
-          }
           setInviteStatus("ok");
-          setInviteMsg("Invitación enviada correctamente.");
+          setInviteMsg(
+            data.status === "existing"
+              ? "Ese email ya tenía cuenta: queda dado de alta. Puede entrar con su contraseña o recuperarla desde el login."
+              : "Invitación enviada correctamente."
+          );
           setEmail("");
           setInviteAntifragil(true);
           // Refresh users list
