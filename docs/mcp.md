@@ -101,12 +101,13 @@ Cada capa funciona por sí sola, sin depender de las demás.
    - **Lecturas**: solo con `mcp_mis_sesiones` y `mcp_mis_series` (SECURITY INVOKER, RLS del propio usuario, sin comentarios).
    - **Políticas RESTRICTIVAS** en todas las tablas de `public` y en `storage.objects`: un token con `client_id` no lee ni escribe nada directamente.
    - **`mcp_pre_request()`** (`pgrst.db_pre_request`): un token con `client_id` solo puede llamar a `/rpc/mcp_access_ok`, `/rpc/mcp_mis_sesiones` y `/rpc/mcp_mis_series`. Cualquier otra ruta de la API, incluidas funciones `SECURITY DEFINER` como `get_acwr` y vistas sin `security_invoker`, responde 403.
-4. **Transporte**:
+4. **Rutas de la app** (`requireUser` en `lib/auth/guards.ts`): un token con `client_id` recibe 403 en cualquier `/api/*` que no sea `/api/mcp`. Es necesario porque varias rutas usan service role y saltarían las barreras de la base de datos.
+5. **Transporte**:
    - Streamable HTTP sin estado y respuestas JSON;
    - protocolo 2025-11-25, 2025-06-18 y 2025-03-26;
    - `Origin` validado;
    - 64 KB por petición y 60 peticiones/min por usuario.
-5. **Interruptor**: si `MCP_ENABLED` no es `true`, o no hay ningún asistente admitido configurado, `/api/mcp`, los metadatos y el consentimiento responden 404.
+6. **Interruptor**: si `MCP_ENABLED` no es `true`, o no hay ningún asistente admitido configurado, `/api/mcp`, los metadatos y el consentimiento responden 404.
 
 ### Registro dinámico (DCR) o clientes estáticos
 

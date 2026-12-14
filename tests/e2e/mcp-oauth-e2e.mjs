@@ -231,9 +231,16 @@ await paso("cliente A no puede aprobar la solicitud abierta por B (otra cuenta)"
   assert(r.status === 403 || r.status === 404, `status ${r.status}`);
 });
 
-await paso("un token de asistente no sirve para aprobar consentimientos", async () => {
+await paso("un token de asistente no sirve fuera del MCP (consentimiento ni rutas de la app)", async () => {
   const r = await fetch(`${APP}/api/oauth/autorizar`, { method: "POST", headers: { authorization: `Bearer ${oauthA}`, "content-type": "application/json" }, body: JSON.stringify({ authorization_id: "cualquiera", decision: "aprobar" }) });
-  assert(r.status === 403 || r.status === 404, `status ${r.status}`);
+  assert(r.status === 403 || r.status === 404, `autorizar ${r.status}`);
+  for (const path of ["/api/me/estadisticas", "/api/oauth/estado"]) {
+    const x = await fetch(`${APP}${path}`, { headers: { authorization: `Bearer ${oauthA}` } });
+    assert(x.status === 403, `${path} → ${x.status}`);
+  }
+  // Control: la sesión normal sí entra (ruta que el mock PostgREST cubre).
+  const normal = await fetch(`${APP}/api/oauth/estado`, { headers: { authorization: `Bearer ${tokenA}` } });
+  assert(normal.status === 200, `sesión normal en /api/oauth/estado → ${normal.status}`);
 });
 
 await paso("API de Supabase directa con el token del asistente: solo las 3 funciones MCP", async () => {

@@ -36,13 +36,32 @@ export function deny(status: 400 | 401 | 403 | 404 | 409, error: string): { ok: 
   return { ok: false, response: NextResponse.json({ error }, { status, headers: { "Cache-Control": "no-store" } }) };
 }
 
-/** Valida el access token con GoTrue (firma, caducidad y sesión vigente). */
+/**
+ * ¿Es un token emitido a una aplicación OAuth (asistente vía MCP)? Lleva
+ * `client_id`. Se lee DESPUÉS de que GoTrue haya validado el token.
+ */
+export function esTokenDeAsistente(token: string): boolean {
+  try {
+    const payload = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"));
+    return typeof payload?.client_id === "string" && payload.client_id !== "";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Valida el access token con GoTrue (firma, caducidad y sesión vigente).
+ * Los tokens de asistentes (OAuth) solo sirven para /api/mcp: aquí se
+ * rechazan, porque varias rutas usan service role y saltarían las
+ * barreras de la base de datos.
+ */
 export async function requireUser(request: Request): Promise<Guard<AuthedUser>> {
   const token = bearerToken(request);
   if (!token) return deny(401, "No autenticado");
   try {
     const { data, error } = await createAnonServerClient().auth.getUser(token);
     if (error || !data?.user) return deny(401, "Sesión no válida o caducada");
+    if (esTokenDeAsistente(token)) return deny(403, "Los tokens de asistentes solo sirven para el MCP");
     const email = data.user.email ?? null;
     return { ok: true, value: { id: data.user.id, email, role: roleOf(email) } };
   } catch {
