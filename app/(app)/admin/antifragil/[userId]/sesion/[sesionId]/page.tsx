@@ -141,6 +141,8 @@ export default function SesionAntifragilDetailPage() {
           .from("sesiones")
           .select("id, fecha, duracion_minutos, rpe, comentario, tipo_resumen, entrenos_antifragil:entreno_id(nombre)")
           .eq("id", sesionId)
+          .eq("user_id", userId)
+          .eq("completada", true)
           .eq("origen", "admin")
           .maybeSingle(),
         supabase
@@ -261,7 +263,7 @@ export default function SesionAntifragilDetailPage() {
 
       setLoading(false);
     })();
-  }, [checking, sesionId]);
+  }, [checking, sesionId, userId]);
 
   if (checking || loading) {
     return (

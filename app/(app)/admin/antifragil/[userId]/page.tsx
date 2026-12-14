@@ -9,7 +9,7 @@ import TrainingStats from "@/components/antifragil/TrainingStats";
 import TrainerNotes from "@/components/antifragil/TrainerNotes";
 
 import { isAdmin } from "@/lib/admin";
-import { clearLiveDraft, loadLiveActive, type LiveActive } from "@/lib/liveDraft";
+import { clearLiveDraft, loadLiveActive, loadLiveDraft, type LiveActive } from "@/lib/liveDraft";
 
 type ClienteData = {
   user: {
@@ -188,8 +188,9 @@ export default function ClienteDetailPage() {
   const [duplicandoId, setDuplicandoId] = useState<string | null>(null);
   const [borrandoId, setBorrandoId] = useState<string | null>(null);
   const [iniciandoVacio, setIniciandoVacio] = useState(false);
-  const [siguientesOpen, setSiguientesOpen] = useState(true);
-  const [historialClienteOpen, setHistorialClienteOpen] = useState(false);
+  const [tab, setTab] = useState<"resumen" | "progreso" | "historial" | "datos">("resumen");
+  const [siguientesOpen, setSiguientesOpen] = useState(false);
+  const [historialClienteOpen, setHistorialClienteOpen] = useState(true);
   const [historialCliente, setHistorialCliente] = useState<SesionCliente[]>([]);
   const [historialClienteLoading, setHistorialClienteLoading] = useState(true);
   const [rutinaActiva, setRutinaActiva] = useState<{ id: string; nombre: string } | null>(null);
@@ -199,8 +200,9 @@ export default function ClienteDetailPage() {
   const [liveActive, setLiveActive] = useState<LiveActive | null>(null);
   useEffect(() => {
     const a = loadLiveActive();
-    setLiveActive(a && a.userId === userId ? a : null);
-  }, [userId]);
+    const draft = a && a.userId === userId ? loadLiveDraft(a.entrenoId, userId) : null;
+    setLiveActive(a && draft && data?.sesion_activa?.sesion_id === draft.sesionId && data.sesion_activa.entreno_id === a.entrenoId ? a : null);
+  }, [userId, data]);
 
   function descartarYEmpezar() {
     if (!liveActive) return;
@@ -382,6 +384,7 @@ export default function ClienteDetailPage() {
   }
 
   const nombre = data.user.full_name?.trim() || data.user.email.split("@")[0];
+  const tabs = [{ id: "resumen", label: "Entrenos" }, { id: "progreso", label: "Progreso" }, { id: "historial", label: "Historial" }, { id: "datos", label: "Datos" }] as const;
 
   return (
     <div className="min-h-screen" style={{ background: "#080808" }}>
@@ -420,104 +423,10 @@ export default function ClienteDetailPage() {
       </div>
 
       <div className="px-4 pb-16 space-y-6">
-        {/* Datos personales */}
-        {(data.user.peso_kg != null || data.user.altura_cm != null || data.user.fecha_nacimiento || data.user.sexo) && (
-          <section>
-            <p className="mb-3 px-1" style={EYEBROW}>Datos personales</p>
-            <div className="rounded-2xl px-4 py-3 grid grid-cols-2 gap-x-3 gap-y-3" style={GLASS}>
-              {data.user.peso_kg != null && (
-                <DatoPersonal label="Peso" value={`${data.user.peso_kg} kg`} />
-              )}
-              {data.user.altura_cm != null && (
-                <DatoPersonal label="Altura" value={`${data.user.altura_cm} cm`} />
-              )}
-              {data.user.fecha_nacimiento && (
-                <DatoPersonal label="Nacimiento" value={formatNacimiento(data.user.fecha_nacimiento)} />
-              )}
-              {data.user.sexo && (
-                <DatoPersonal label="Sexo" value={capital(data.user.sexo)} />
-              )}
-            </div>
-          </section>
-        )}
-
-        {/* Rutina de usuario */}
-        <section>
-          <p className="mb-3 px-1" style={EYEBROW}>Rutina de usuario</p>
-          {rutinaLoading ? (
-            <div className="rounded-2xl px-6 py-8 flex items-center justify-center" style={GLASS}>
-              <div className="w-4 h-4 border border-[#2abfbf] border-t-transparent rounded-full animate-spin" />
-            </div>
-          ) : rutinaActiva ? (
-            <div className="rounded-2xl px-5 py-5 space-y-3" style={GLASS}>
-              <div>
-                <p className="text-[10px] tracking-[0.18em] uppercase mb-1" style={{ color: "rgba(255,255,255,0.35)", fontFamily: "var(--font-ui)" }}>
-                  Rutina activa
-                </p>
-                <p
-                  className="truncate"
-                  style={{
-                    fontFamily: "var(--font-serif)",
-                    fontSize: 20,
-                    fontWeight: 400,
-                    color: "rgba(255,255,255,0.95)",
-                    letterSpacing: "0.01em",
-                  }}
-                >
-                  {rutinaActiva.nombre}
-                </p>
-              </div>
-              <div className="flex gap-2">
-                <Link
-                  href={`/admin/antifragil/${data.user.id}/rutina/${rutinaActiva.id}`}
-                  className="flex-1 text-center py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase active:scale-[0.98]"
-                  style={{
-                    background: "rgba(42,191,191,0.12)",
-                    border: "0.5px solid rgba(42,191,191,0.35)",
-                    color: "#2abfbf",
-                    fontFamily: "var(--font-ui)",
-                    textDecoration: "none",
-                  }}
-                >
-                  Ver / editar rutina
-                </Link>
-                <Link
-                  href={`/admin/antifragil/${data.user.id}/rutina/nueva`}
-                  className="flex-1 text-center py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase active:scale-[0.98]"
-                  style={{
-                    background: "rgba(255,255,255,0.05)",
-                    border: "0.5px solid rgba(255,255,255,0.15)",
-                    color: "rgba(255,255,255,0.85)",
-                    fontFamily: "var(--font-ui)",
-                    textDecoration: "none",
-                  }}
-                >
-                  Nueva rutina
-                </Link>
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-2xl px-5 py-6 text-center space-y-3" style={GLASS}>
-              <p style={{ fontSize: 13, color: "rgba(255,255,255,0.45)", fontFamily: "var(--font-ui)", lineHeight: 1.5 }}>
-                Este cliente no tiene rutina asignada
-              </p>
-              <Link
-                href={`/admin/antifragil/${data.user.id}/rutina/nueva`}
-                className="inline-block px-5 py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase active:scale-[0.98]"
-                style={{
-                  background: "rgba(42,191,191,0.12)",
-                  border: "0.5px solid rgba(42,191,191,0.35)",
-                  color: "#2abfbf",
-                  fontFamily: "var(--font-ui)",
-                  textDecoration: "none",
-                }}
-              >
-                Crear rutina
-              </Link>
-            </div>
-          )}
-        </section>
-
+        <div className="flex gap-1" role="group" aria-label="Apartados del cliente">
+          {tabs.map(t => <button key={t.id} type="button" aria-pressed={tab === t.id} onClick={() => setTab(t.id)} className="flex-1 rounded-xl py-3 text-xs font-medium" style={{ background: tab === t.id ? "rgba(42,191,191,0.12)" : "rgba(255,255,255,0.04)", color: tab === t.id ? "#2abfbf" : "rgba(255,255,255,0.65)", border: "0.5px solid rgba(255,255,255,0.08)" }}>{t.label}</button>)}
+        </div>
+        {tab === "resumen" && <>
         {/* CTA: Entrenar ahora — crea entreno vacío y entra DIRECTAMENTE en modo en vivo */}
         <div className="space-y-2">
           {liveActive ? (
@@ -596,6 +505,12 @@ export default function ClienteDetailPage() {
           </Link>
         </div>
 
+
+          {data.sesiones[0] && <Link href={`/admin/antifragil/${data.user.id}/sesion/${data.sesiones[0].id}`} className="block rounded-2xl p-4" style={GLASS}>
+            <p style={EYEBROW}>Último entreno guardado</p>
+            <p className="mt-2 text-sm" style={{ color: "rgba(255,255,255,0.9)" }}>{formatFecha(data.sesiones[0].fecha)}</p>
+            <p className="mt-1 text-xs" style={{ color: "rgba(255,255,255,0.5)" }}>Ver sesión completa →</p>
+          </Link>}
         {/* Siguientes entrenos */}
         <section>
           <button
@@ -720,6 +635,94 @@ export default function ClienteDetailPage() {
           ))}
         </section>
 
+        {/* Rutina de usuario */}
+        <section>
+          <p className="mb-3 px-1" style={EYEBROW}>Rutina de usuario</p>
+          {rutinaLoading ? (
+            <div className="rounded-2xl px-6 py-8 flex items-center justify-center" style={GLASS}>
+              <div className="w-4 h-4 border border-[#2abfbf] border-t-transparent rounded-full animate-spin" />
+            </div>
+          ) : rutinaActiva ? (
+            <div className="rounded-2xl px-5 py-5 space-y-3" style={GLASS}>
+              <div>
+                <p className="text-[10px] tracking-[0.18em] uppercase mb-1" style={{ color: "rgba(255,255,255,0.35)", fontFamily: "var(--font-ui)" }}>
+                  Rutina activa
+                </p>
+                <p
+                  className="truncate"
+                  style={{
+                    fontFamily: "var(--font-serif)",
+                    fontSize: 20,
+                    fontWeight: 400,
+                    color: "rgba(255,255,255,0.95)",
+                    letterSpacing: "0.01em",
+                  }}
+                >
+                  {rutinaActiva.nombre}
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <Link
+                  href={`/admin/antifragil/${data.user.id}/rutina/${rutinaActiva.id}`}
+                  className="flex-1 text-center py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase active:scale-[0.98]"
+                  style={{
+                    background: "rgba(42,191,191,0.12)",
+                    border: "0.5px solid rgba(42,191,191,0.35)",
+                    color: "#2abfbf",
+                    fontFamily: "var(--font-ui)",
+                    textDecoration: "none",
+                  }}
+                >
+                  Ver / editar rutina
+                </Link>
+                <Link
+                  href={`/admin/antifragil/${data.user.id}/rutina/nueva`}
+                  className="flex-1 text-center py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase active:scale-[0.98]"
+                  style={{
+                    background: "rgba(255,255,255,0.05)",
+                    border: "0.5px solid rgba(255,255,255,0.15)",
+                    color: "rgba(255,255,255,0.85)",
+                    fontFamily: "var(--font-ui)",
+                    textDecoration: "none",
+                  }}
+                >
+                  Nueva rutina
+                </Link>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-2xl px-5 py-6 text-center space-y-3" style={GLASS}>
+              <p style={{ fontSize: 13, color: "rgba(255,255,255,0.45)", fontFamily: "var(--font-ui)", lineHeight: 1.5 }}>
+                Este cliente no tiene rutina asignada
+              </p>
+              <Link
+                href={`/admin/antifragil/${data.user.id}/rutina/nueva`}
+                className="inline-block px-5 py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase active:scale-[0.98]"
+                style={{
+                  background: "rgba(42,191,191,0.12)",
+                  border: "0.5px solid rgba(42,191,191,0.35)",
+                  color: "#2abfbf",
+                  fontFamily: "var(--font-ui)",
+                  textDecoration: "none",
+                }}
+              >
+                Crear rutina
+              </Link>
+            </div>
+          )}
+        </section>
+
+
+        </>}
+        {tab === "progreso" && <>
+        {/* Estadísticas (solo series completadas de sesiones guardadas) */}
+        <section>
+          <p className="mb-3 px-1" style={EYEBROW}>Estadísticas</p>
+          <TrainingStats key={data.user.id} endpoint={`/api/admin/antifragil/${data.user.id}/estadisticas`} getToken={getToken} compact />
+        </section>
+
+        </>}
+        {tab === "historial" && <>
         {/* Historial — único listado consolidado: usuario + admin */}
         <section>
           <button
@@ -864,17 +867,35 @@ export default function ClienteDetailPage() {
             )
           )}
         </section>
-        {/* Estadísticas (solo series completadas de sesiones guardadas) */}
-        <section>
-          <p className="mb-3 px-1" style={EYEBROW}>Estadísticas</p>
-          <TrainingStats key={data.user.id} endpoint={`/api/admin/antifragil/${data.user.id}/estadisticas`} getToken={getToken} />
-        </section>
+        </>}
+        {tab === "datos" && <>
+        {/* Datos personales */}
+        {(data.user.peso_kg != null || data.user.altura_cm != null || data.user.fecha_nacimiento || data.user.sexo) && (
+          <section>
+            <p className="mb-3 px-1" style={EYEBROW}>Datos personales</p>
+            <div className="rounded-2xl px-4 py-3 grid grid-cols-2 gap-x-3 gap-y-3" style={GLASS}>
+              {data.user.peso_kg != null && (
+                <DatoPersonal label="Peso" value={`${data.user.peso_kg} kg`} />
+              )}
+              {data.user.altura_cm != null && (
+                <DatoPersonal label="Altura" value={`${data.user.altura_cm} cm`} />
+              )}
+              {data.user.fecha_nacimiento && (
+                <DatoPersonal label="Nacimiento" value={formatNacimiento(data.user.fecha_nacimiento)} />
+              )}
+              {data.user.sexo && (
+                <DatoPersonal label="Sexo" value={capital(data.user.sexo)} />
+              )}
+            </div>
+          </section>
+        )}
 
         {/* Notas privadas del entrenador */}
         <section>
           <p className="mb-3 px-1" style={EYEBROW}>Notas privadas</p>
           <TrainerNotes userId={data.user.id} getToken={getToken} />
         </section>
+        </>}
       </div>
     </div>
   );

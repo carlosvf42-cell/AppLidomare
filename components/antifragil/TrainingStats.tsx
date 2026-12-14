@@ -68,7 +68,8 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: strin
   );
 }
 
-function Seccion({ titulo, children }: { titulo: string; children: React.ReactNode }) {
+function Seccion({ titulo, children, collapsible = false }: { titulo: string; children: React.ReactNode; collapsible?: boolean }) {
+  if (collapsible) return <details className="rounded-2xl px-3 py-3" style={CARD}><summary className="cursor-pointer py-1" style={EYEBROW}>{titulo}</summary><div className="pt-3">{children}</div></details>;
   return (
     <section className="space-y-2">
       <p className="px-1" style={EYEBROW}>{titulo}</p>
@@ -151,8 +152,8 @@ function EvolucionChart({ puntos }: { puntos: LoadPoint[] }) {
   );
 }
 
-export default function TrainingStats({ endpoint, getToken }: { endpoint: string; getToken: () => Promise<string | null> }) {
-  const [rango, setRango] = useState<Rango>("3m");
+export default function TrainingStats({ endpoint, getToken, compact = false }: { endpoint: string; getToken: () => Promise<string | null>; compact?: boolean }) {
+  const [rango, setRango] = useState<Rango>(compact ? "todo" : "3m");
   const [data, setData] = useState<TrainingSummary | null>(null);
   const [estado, setEstado] = useState<"cargando" | "ok" | "error">("cargando");
   const [reintento, setReintento] = useState(0);
@@ -196,6 +197,7 @@ export default function TrainingStats({ endpoint, getToken }: { endpoint: string
     if (ejercicio && data.prs.some((p) => p.ejercicio_id === ejercicio)) return ejercicio;
     return [...data.prs].sort((a, b) => b.series_totales - a.series_totales)[0].ejercicio_id;
   }, [data, ejercicio]);
+  const prActivo = data?.prs.find(p => p.ejercicio_id === ejercicioActivo);
 
   useEffect(() => {
     if (!ejercicioActivo) return;
@@ -268,7 +270,7 @@ export default function TrainingStats({ endpoint, getToken }: { endpoint: string
             <Tile label="Peso corporal" value={data.peso_corporal != null ? `${num(data.peso_corporal)} kg` : "—"} sub={data.peso_corporal != null ? "último dato del perfil" : "sin dato"} />
           </div>
 
-          <Seccion titulo="Últimos 28 días vs. 28 anteriores">
+          <Seccion titulo="Últimos 28 días vs. 28 anteriores" collapsible={compact}>
             {data.comparativa.actual.sesiones === 0 && data.comparativa.anterior.sesiones === 0 ? (
               <SinDatos />
             ) : (
@@ -285,7 +287,7 @@ export default function TrainingStats({ endpoint, getToken }: { endpoint: string
             )}
           </Seccion>
 
-          <Seccion titulo="Récords por ejercicio">
+          {!compact && <Seccion titulo="Récords por ejercicio">
             {data.prs.length === 0 ? (
               <SinDatos />
             ) : (
@@ -316,9 +318,9 @@ export default function TrainingStats({ endpoint, getToken }: { endpoint: string
                 </p>
               </>
             )}
-          </Seccion>
+          </Seccion>}
 
-          <Seccion titulo="Evolución de carga">
+          <Seccion titulo={compact ? "Récord y evolución por ejercicio" : "Evolución de carga"}>
             {data.prs.length === 0 ? (
               <SinDatos />
             ) : (
@@ -332,6 +334,12 @@ export default function TrainingStats({ endpoint, getToken }: { endpoint: string
                 >
                   {data.prs.map((p) => <option key={p.ejercicio_id} value={p.ejercicio_id}>{p.nombre}</option>)}
                 </select>
+                {compact && prActivo && <div className="grid grid-cols-2 gap-2 py-2">
+                  <Tile label={rango === "todo" ? "Récord histórico" : "Mejor serie del periodo"} value={prActivo.mejor_peso ? `${num(prActivo.mejor_peso.peso)} kg × ${prActivo.mejor_peso.reps}` : "—"} sub={prActivo.mejor_peso ? fecha(prActivo.mejor_peso.fecha) : "Sin carga registrada"} />
+                  <Tile label="1RM estimado" value={prActivo.rm_estimado ? `~${num(prActivo.rm_estimado.valor)} kg` : "—"} sub="Epley · no medido" />
+                  <Tile label="Series del ejercicio" value={num(prActivo.series_totales)} />
+                  <Tile label="Última vez" value={fecha(prActivo.ultima_fecha)} />
+                </div>}
                 <p style={{ fontSize: 10, color: MUTED, fontFamily: FONT }}>Carga máxima por sesión (kg)</p>
                 {evolucion == null ? (
                   <div className="flex justify-center py-6"><div className="w-4 h-4 border border-[#2abfbf] border-t-transparent rounded-full animate-spin" /></div>
@@ -363,7 +371,7 @@ export default function TrainingStats({ endpoint, getToken }: { endpoint: string
             )}
           </Seccion>
 
-          <Seccion titulo="Series por semana y grupo muscular">
+          <Seccion titulo="Series por semana y grupo muscular" collapsible={compact}>
             {semanas.length === 0 ? (
               <SinDatos />
             ) : (
@@ -383,7 +391,7 @@ export default function TrainingStats({ endpoint, getToken }: { endpoint: string
             )}
           </Seccion>
 
-          <Seccion titulo="Distribución muscular">
+          <Seccion titulo="Distribución muscular" collapsible={compact}>
             {data.distribucion.length === 0 ? (
               <SinDatos />
             ) : (
@@ -403,7 +411,7 @@ export default function TrainingStats({ endpoint, getToken }: { endpoint: string
             )}
           </Seccion>
 
-          <Seccion titulo="Resumen mensual">
+          <Seccion titulo="Resumen mensual" collapsible={compact}>
             {data.meses.length === 0 ? (
               <SinDatos />
             ) : (

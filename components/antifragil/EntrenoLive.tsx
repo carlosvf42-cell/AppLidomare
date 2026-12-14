@@ -336,6 +336,19 @@ export default function EntrenoLive({ userId, token, entrenoId, nombre: nombrePr
         // Va DESPUÉS de applyLoadedBlocks: éste sólo rellena claves vacías.
         const draft = loadLiveDraft(entrenoId, userId);
         if (draft && draft.sesionId) {
+          // Si se guardó desde otro dispositivo, no restaurar ni volver a guardar un borrador obsoleto.
+          try {
+            const statusRes = await fetch(`/api/admin/antifragil/${userId}/sesiones/${draft.sesionId}?estado=1`, { headers: { Authorization: `Bearer ${await getToken()}` }, cache: "no-store" });
+            if (cancelled) return;
+            if (statusRes.ok) {
+              const state = await statusRes.json();
+              if (cancelled) return;
+              if (state.entreno_id !== entrenoId) { setError("El borrador no coincide con esta sesión."); return; }
+              if (state.completada === true) { clearLiveDraft(entrenoId); router.replace(`/admin/antifragil/${userId}/sesion/${draft.sesionId}`); return; }
+            } else if (statusRes.status === 401 || statusRes.status === 403 || statusRes.status === 404) {
+              setError("No se pudo verificar el borrador. Se conserva en este dispositivo."); return;
+            }
+          } catch { /* sin conexión: conservar la recuperación local */ }
           setSeriesByEjercicio((prev) => ({ ...prev, ...(draft.seriesByEjercicio as Record<string, FuerzaSerie[]>) }));
           setRondasByBlock((prev) => ({ ...prev, ...(draft.rondasByBlock as Record<string, CardioRonda[]>) }));
           setRegistrosByBlock((prev) => ({ ...prev, ...(draft.registrosByBlock as Record<string, Record<string, FuncionalReg>>) }));
