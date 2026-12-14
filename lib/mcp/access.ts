@@ -31,18 +31,27 @@ export async function leerAcceso(db: SupabaseClient, userId: string): Promise<Ac
   return { ok: true, acceso: (data as AccesoMcp | null) ?? null };
 }
 
+/**
+ * Habilita (o renueva) el acceso. Los client_id ya aprobados por el propio
+ * usuario se conservan; en modo estático se añaden los del servidor. En modo
+ * DCR (hosts de retorno) la lista se rellena al aprobar el consentimiento.
+ */
 export async function habilitarAcceso(
   db: SupabaseClient,
-  p: { userId: string; dias: number; clientIds: string[]; mcpActivo: boolean; now?: Date }
+  p: { userId: string; dias: number; clientIds: string[]; redirectHosts?: string[]; mcpActivo: boolean; now?: Date }
 ): Promise<AccesoResult> {
   if (!p.mcpActivo) return { ok: false, status: 409, error: "El MCP está desactivado en este servidor." };
-  if (p.clientIds.length === 0) return { ok: false, status: 409, error: "No hay ningún cliente OAuth permitido configurado." };
+  if (p.clientIds.length === 0 && (p.redirectHosts ?? []).length === 0) {
+    return { ok: false, status: 409, error: "No hay ningún asistente permitido configurado." };
+  }
+  const previo = await leerAcceso(db, p.userId);
+  if (!previo.ok) return previo;
   const now = p.now ?? new Date();
   const row = {
     user_id: p.userId,
     enabled: true,
     scopes: ["training:read"],
-    allowed_client_ids: p.clientIds,
+    allowed_client_ids: [...new Set([...(previo.acceso?.allowed_client_ids ?? []), ...p.clientIds])],
     expires_at: new Date(now.getTime() + p.dias * 86_400_000).toISOString(),
     revoked_at: null,
     updated_at: now.toISOString(),
@@ -53,10 +62,15 @@ export async function habilitarAcceso(
   return { ok: true, acceso: data as AccesoMcp };
 }
 
+/**
+ * Revoca YA: desactiva y olvida los asistentes vinculados (sus tokens dejan
+ * de leer datos en la siguiente petición). Volver a habilitar exige que el
+ * cliente apruebe de nuevo cada asistente.
+ */
 export async function revocarAcceso(db: SupabaseClient, userId: string, now = new Date()): Promise<AccesoResult> {
   const { data, error } = await db
     .from("mcp_access")
-    .update({ enabled: false, revoked_at: now.toISOString(), updated_at: now.toISOString() })
+    .update({ enabled: false, allowed_client_ids: [], revoked_at: now.toISOString(), updated_at: now.toISOString() })
     .eq("user_id", userId)
     .select(COLS);
   if (missing(error)) return pendiente;

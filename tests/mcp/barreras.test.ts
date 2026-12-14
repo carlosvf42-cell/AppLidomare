@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import type { PGlite } from "@electric-sql/pglite";
-import { createPgSupabase, PG_IDS as I, rows, viaApi } from "../helpers/pgSupabase";
+import { createPgSupabase, PG_IDS as I, rows, viaApi, sessionOf } from "../helpers/pgSupabase";
 
 /**
  * Lo que las políticas RLS NO contienen (funciones SECURITY DEFINER, vistas,
@@ -9,7 +9,7 @@ import { createPgSupabase, PG_IDS as I, rows, viaApi } from "../helpers/pgSupaba
  * Datos ficticios. La get_acwr del fixture reproduce un riesgo típico; el
  * cuerpo real de producción hay que auditarlo (docs/mcp/auditoria-seguridad.sql).
  */
-const oauth = (sub: string) => ({ sub, role: "authenticated", aud: "authenticated", client_id: "cli-ok" });
+const oauth = (sub: string) => ({ sub, role: "authenticated", aud: "authenticated", client_id: "cli-ok", session_id: sessionOf(sub) });
 const sesion = (sub: string) => ({ sub, role: "authenticated", aud: "authenticated" });
 const acwr = async (db: PGlite, claims: Record<string, unknown>, de: string) => Number((await rows<{ v: string }>(db, claims, "select public.get_acwr($1) as v", [de]))[0].v);
 

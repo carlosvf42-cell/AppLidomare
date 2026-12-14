@@ -8,7 +8,8 @@ import type { McpConfig } from "./config";
  *
  * Supabase no admite scopes personalizados: el "scope" efectivo
  * (training:read) se comprueba en base de datos (mcp_access) en cada
- * consulta. Aquí se exige que el token sea de un cliente OAuth admitido.
+ * consulta, incluido que el client_id del token sea uno que ESE usuario
+ * aprobó. Aquí, en modo estático, se exige además la lista del servidor.
  */
 
 export type McpIdentity = { sub: string; clientId: string; exp: number; sessionId: string | null };
@@ -66,7 +67,7 @@ export async function verifyAccessToken(
     // Token de sesión normal de la app: no sirve para el MCP.
     return { ok: false, status: 401, error: "invalid_token", description: "Se requiere un token OAuth emitido para el MCP" };
   }
-  if (!cfg.allowedClientIds.includes(clientId)) {
+  if (cfg.allowedClientIds.length > 0 && !cfg.allowedClientIds.includes(clientId)) {
     return { ok: false, status: 403, error: "insufficient_scope", description: "Cliente OAuth no autorizado" };
   }
   return {

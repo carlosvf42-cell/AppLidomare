@@ -1,13 +1,13 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
-import { createPgSupabase, pgMcpData, PG_IDS as I, rows } from "../helpers/pgSupabase";
+import { createPgSupabase, pgMcpData, PG_IDS as I, rows, sessionOf } from "../helpers/pgSupabase";
 
 /**
  * Aislamiento en base de datos con las migraciones reales (PGlite).
  * Dos clientes ficticios; A habilitado para el cliente OAuth "cli-ok".
  */
 const OK_CLIENT = "cli-ok";
-const oauth = (sub: string, client_id = OK_CLIENT) => ({ sub, role: "authenticated", aud: "authenticated", client_id });
+const oauth = (sub: string, client_id = OK_CLIENT) => ({ sub, role: "authenticated", aud: "authenticated", client_id, session_id: sessionOf(sub) });
 const sesion = (sub: string) => ({ sub, role: "authenticated", aud: "authenticated" });
 
 let db: PGlite;
@@ -87,10 +87,26 @@ describe("MCP en base de datos: solo lectura y solo lo propio", () => {
     await db.exec(`update public.mcp_access set scopes = array['training:read'] where user_id = '${I.a}'`);
     expect(await pgMcpData(db, oauth(I.a)).accessOk()).toBe(true);
   });
-  it("consentimiento: mcp_access_allowed con sesión normal", async () => {
-    const q = "select public.mcp_access_allowed($1) as ok";
-    expect((await rows<{ ok: boolean }>(db, sesion(I.a), q, [OK_CLIENT]))[0].ok).toBe(true);
-    expect((await rows<{ ok: boolean }>(db, sesion(I.a), q, ["cli-otro"]))[0].ok).toBe(false);
-    expect((await rows<{ ok: boolean }>(db, sesion(I.b), q, [OK_CLIENT]))[0].ok).toBe(false);
+  it("desconectar desde el perfil (revokeGrant borra la sesión) corta el acceso YA, aunque el JWT no haya caducado", async () => {
+    expect(await pgMcpData(db, oauth(I.a)).accessOk()).toBe(true);
+    // Token con una sesión inexistente o sin session_id: nunca.
+    expect(await pgMcpData(db, { ...oauth(I.a), session_id: "00000000-0000-4000-8000-0000000000ff" }).accessOk()).toBe(false);
+    expect(await pgMcpData(db, { ...oauth(I.a), session_id: "no-uuid" }).accessOk()).toBe(false);
+    const { session_id: _omit, ...sinSesion } = oauth(I.a);
+    void _omit;
+    expect(await pgMcpData(db, sinSesion).accessOk()).toBe(false);
+    // La sesión de B no vale para el sub de A.
+    expect(await pgMcpData(db, { ...oauth(I.a), session_id: I.authB }).accessOk()).toBe(false);
+    await db.exec(`update auth.sessions set not_after = now() - interval '1 second' where id = '${I.authA}'`);
+    expect(await pgMcpData(db, oauth(I.a)).accessOk()).toBe(false);
+    await db.exec(`delete from auth.sessions where id = '${I.authA}'`);
+    expect(await pgMcpData(db, oauth(I.a)).accessOk()).toBe(false);
+    await db.exec(`insert into auth.sessions (id, user_id) values ('${I.authA}', '${I.a}')`);
+    expect(await pgMcpData(db, oauth(I.a)).accessOk()).toBe(true);
+  });
+  it("mcp_access no es legible ni editable con ninguna sesión (solo service role)", async () => {
+    await expect(rows(db, sesion(I.a), "select * from public.mcp_access")).rejects.toThrow(/permission denied/);
+    await expect(rows(db, sesion(I.b), `update public.mcp_access set enabled = true, allowed_client_ids = array['cli-x'] where user_id = '${I.b}'`)).rejects.toThrow(/permission denied/);
+    await expect(rows(db, oauth(I.a), "select * from public.mcp_access")).rejects.toThrow(/permission denied/);
   });
 });

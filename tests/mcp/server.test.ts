@@ -5,7 +5,7 @@ import { mcpConfig, protectedResourceMetadata, type McpConfig } from "@/lib/mcp/
 import { handleMcp, type McpDeps } from "@/lib/mcp/server";
 import { verifyAccessToken } from "@/lib/mcp/token";
 import { TOOLS } from "@/lib/mcp/tools";
-import { createPgSupabase, pgMcpData, PG_IDS as I } from "../helpers/pgSupabase";
+import { createPgSupabase, pgMcpData, PG_IDS as I, sessionOf } from "../helpers/pgSupabase";
 
 /**
  * Recorrido completo: token firmado → verificación (iss/aud/exp/client_id)
@@ -28,7 +28,7 @@ beforeAll(async () => {
   const otra = await generateKeyPair("ES256");
   jwks = createLocalJWKSet({ keys: [{ ...(await exportJWK(publicKey)), kid: "k1", alg: "ES256" }] });
   sign = async (claims, opts = {}) =>
-    new SignJWT({ role: "authenticated", ...claims })
+    new SignJWT({ role: "authenticated", session_id: sessionOf(String(claims.sub)), ...claims })
       .setProtectedHeader({ alg: "ES256", kid: "k1" })
       .setIssuer(opts.iss ?? ISS)
       .setAudience(opts.aud ?? "authenticated")
@@ -189,5 +189,21 @@ describe("metadatos del recurso protegido (RFC 9728)", () => {
       bearer_methods_supported: ["header"],
       resource_name: expect.any(String),
     });
+  });
+});
+
+describe("modo registro dinámico (DCR): sin lista estática de clientes", () => {
+  it("un client_id desconocido pasa la firma pero la BD lo rechaza; el vinculado al usuario funciona", async () => {
+    const dcr = mcpConfig({ MCP_ENABLED: "true", NEXT_PUBLIC_SUPABASE_URL: SUPA, NEXT_PUBLIC_SITE_URL: "https://app.example.test", MCP_ALLOWED_REDIRECT_HOSTS: "chatgpt.com,claude.ai" });
+    expect(dcr.enabled).toBe(true);
+    expect(dcr.allowedClientIds).toEqual([]);
+    const d = deps({ cfg: dcr, verify: (t) => verifyAccessToken(t, dcr, jwks) });
+    const ajeno = await rpc(await sign({ sub: I.a, client_id: "dcr-ajeno" }), "tools/list", undefined, d);
+    expect(ajeno.status).toBe(403);
+    expect(ajeno.www).toContain(`error="insufficient_scope"`);
+    // El cliente de B (cli-otro) no sirve con la cuenta de A, ni el de A con la de B.
+    expect((await rpc(await sign({ sub: I.a, client_id: "cli-otro" }), "tools/list", undefined, d)).status).toBe(403);
+    expect((await rpc(await sign({ sub: I.b, client_id: CLIENT }), "tools/list", undefined, d)).status).toBe(403);
+    expect((await rpc(await sign({ sub: I.a, client_id: CLIENT }), "tools/list", undefined, d)).status).toBe(200);
   });
 });

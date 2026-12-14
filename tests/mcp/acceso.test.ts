@@ -62,6 +62,28 @@ describe("gestión del acceso MCP por cliente", () => {
     world.failNext["mcp_access"] = { message: "relation mcp_access does not exist", code: "42P01" };
     expect((await call(route.GET, req("/x", { token: TOKENS.trainer }), P())).status).toBe(503);
   });
+  it("modo DCR (solo hosts de retorno): habilita sin lista estática y conserva los asistentes ya aprobados", async () => {
+    on();
+    vi.stubEnv("MCP_ALLOWED_CLIENT_IDS", "");
+    vi.stubEnv("MCP_ALLOWED_REDIRECT_HOSTS", "chatgpt.example.test");
+    world.table("mcp_access").push({ user_id: IDS.clientA, enabled: true, expires_at: null, revoked_at: null, allowed_client_ids: ["dcr-1"] });
+    const r = await call(route.POST, req("/x", { method: "POST", token: TOKENS.trainer, body: { dias: 90 } }), P());
+    expect(r.status).toBe(200);
+    expect(world.table("mcp_access")[0]).toMatchObject({ enabled: true, allowed_client_ids: ["dcr-1"] });
+    const b = await call(route.POST, req("/x", { method: "POST", token: TOKENS.trainer, body: { dias: 90 } }), P(IDS.clientB));
+    expect(b.status).toBe(200);
+    expect(world.table("mcp_access").find((f) => f.user_id === IDS.clientB)?.allowed_client_ids).toEqual([]);
+  });
+  it("revocar olvida los asistentes vinculados: al rehabilitar hay que aprobarlos de nuevo", async () => {
+    on();
+    vi.stubEnv("MCP_ALLOWED_CLIENT_IDS", "");
+    vi.stubEnv("MCP_ALLOWED_REDIRECT_HOSTS", "chatgpt.example.test");
+    world.table("mcp_access").push({ user_id: IDS.clientA, enabled: true, expires_at: null, revoked_at: null, allowed_client_ids: ["dcr-1"] });
+    await call(route.DELETE, req("/x", { method: "DELETE", token: TOKENS.trainer }), P());
+    expect(world.table("mcp_access")[0].allowed_client_ids).toEqual([]);
+    await call(route.POST, req("/x", { method: "POST", token: TOKENS.trainer, body: { dias: 90 } }), P());
+    expect(world.table("mcp_access")[0]).toMatchObject({ enabled: true, allowed_client_ids: [] });
+  });
   it("/api/oauth/estado: requiere sesión y solo revela si está activo", async () => {
     expect((await call(estado.GET, req("/x"))).status).toBe(401);
     expect(await (await call(estado.GET, req("/x", { token: TOKENS.clientA }))).json()).toEqual({ enabled: false });

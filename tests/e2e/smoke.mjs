@@ -227,9 +227,10 @@ try {
   await check("consentimiento OAuth: exige sesión (vuelve tras login); con MCP apagado no autoriza", async () => {
     eq(loc(await get("/oauth/consent?authorization_id=abc")), "/login?next=%2Foauth%2Fconsent%3Fauthorization_id%3Dabc");
     eq((await get("/oauth/consent?authorization_id=abc", { cookie: "tok-a" })).status, 200);
-    const j = await (await get("/api/oauth/acceso?client_id=cli-x", { token: "tok-a" })).json();
-    eq(JSON.stringify(j), JSON.stringify({ enabled: false, allowed: false }));
-    eq((await get("/api/oauth/acceso?client_id=cli-x")).status, 401, "anónimo");
+    eq((await get("/api/oauth/acceso?authorization_id=abc", { token: "tok-a" })).status, 404, "MCP apagado");
+    const ap = await post("/api/oauth/autorizar", { authorization_id: "abc", decision: "aprobar" }, "tok-a");
+    eq(ap.status, 404, "aprobar con MCP apagado");
+    eq((await get("/api/oauth/acceso?authorization_id=abc")).status, 401, "anónimo");
   });
   await check("no se invoca ninguna función de IA", async () => {
     eq(world.functionCalls ?? 0, 0);

@@ -28,7 +28,7 @@ export async function POST(request: NextRequest, ctx: { params: Promise<{ userId
     return NextResponse.json({ error: "dias debe ser un entero entre 1 y 365" }, { status: 400 });
   }
   const cfg = mcpConfig();
-  return reply(await habilitarAcceso(auth.value.db, { userId: auth.value.clientId, dias, clientIds: cfg.allowedClientIds, mcpActivo: cfg.enabled }), cfg.enabled);
+  return reply(await habilitarAcceso(auth.value.db, { userId: auth.value.clientId, dias, clientIds: cfg.allowedClientIds, redirectHosts: cfg.allowedRedirectHosts, mcpActivo: cfg.enabled }), cfg.enabled);
 }
 
 export async function DELETE(request: NextRequest, ctx: { params: Promise<{ userId: string }> }) {

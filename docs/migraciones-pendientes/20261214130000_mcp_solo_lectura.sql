@@ -17,7 +17,9 @@
 --        función. Esa variable no se puede fijar desde la API REST.
 --     3. Cada función exige además mcp_access_ok(): el usuario tiene una fila
 --        en mcp_access habilitada, no revocada, no caducada, con el scope
---        training:read y el `client_id` del token en su lista.
+--        training:read y el `client_id` del token en SU lista (la rellena el
+--        servidor de la app al aprobar el consentimiento, tras comprobar que
+--        el retorno va a un asistente permitido).
 -- * Los tokens de sesión normales de la app no llevan `client_id`: las
 --   políticas restrictivas no les afectan.
 -- * No se exponen comentarios de sesión, notas del entrenador ni datos de
@@ -62,33 +64,24 @@ as $$
       and 'training:read' = any (a.scopes)
       and coalesce((select auth.jwt()) ->> 'client_id', '') <> ''
       and ((select auth.jwt()) ->> 'client_id') = any (a.allowed_client_ids)
+      -- La sesión OAuth sigue viva: si el usuario desconecta el asistente
+      -- (revokeGrant borra sus sesiones), el token deja de leer YA, sin
+      -- esperar a que caduque.
+      and exists (
+        select 1
+        from auth.sessions s
+        where s.id = (
+            case when ((select auth.jwt()) ->> 'session_id') ~ '^[0-9a-fA-F-]{36}$'
+                 then ((select auth.jwt()) ->> 'session_id')::uuid end
+          )
+          and s.user_id = (select auth.uid())
+          and (s.not_after is null or s.not_after > now())
+      )
   );
 $$;
 revoke all on function public.mcp_access_ok() from public, anon;
 grant execute on function public.mcp_access_ok() to authenticated;
 
--- Para la pantalla de consentimiento (sesión normal, sin client_id):
--- ¿este usuario tiene acceso habilitado para ese cliente OAuth?
-create or replace function public.mcp_access_allowed(p_client_id text)
-returns boolean
-language sql
-stable
-security definer
-set search_path = ''
-as $$
-  select exists (
-    select 1
-    from public.mcp_access a
-    where a.user_id = (select auth.uid())
-      and a.enabled
-      and a.revoked_at is null
-      and (a.expires_at is null or a.expires_at > now())
-      and 'training:read' = any (a.scopes)
-      and p_client_id = any (a.allowed_client_ids)
-  );
-$$;
-revoke all on function public.mcp_access_allowed(text) from public, anon;
-grant execute on function public.mcp_access_allowed(text) to authenticated;
 
 -- 3. Lecturas permitidas (SECURITY INVOKER: RLS del propio usuario)
 create or replace function public.mcp_mis_sesiones(p_desde date default null, p_hasta date default null)
@@ -217,7 +210,7 @@ begin
   from pg_catalog.pg_proc p
   join pg_catalog.pg_namespace n on n.oid = p.pronamespace
   where n.nspname = 'public' and p.prosecdef
-    and p.proname not in ('mcp_access_ok', 'mcp_access_allowed')
+    and p.proname not in ('mcp_access_ok')
     and (has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('anon', p.oid, 'execute'));
 
   if cardinality(sin_rls) > 0 then
