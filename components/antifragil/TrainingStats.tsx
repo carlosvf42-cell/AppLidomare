@@ -68,19 +68,7 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: strin
   );
 }
 
-function Seccion({ titulo, children, collapsible = false }: { titulo: string; children: React.ReactNode; collapsible?: boolean }) {
-  if (collapsible)
-    return (
-      <details className="group rounded-2xl px-4 py-3" style={CARD}>
-        <summary className="cursor-pointer list-none flex items-center justify-between gap-3 py-0.5 [&::-webkit-details-marker]:hidden">
-          <span style={EYEBROW}>{titulo}</span>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden className="shrink-0 transition-transform duration-300 group-open:rotate-180">
-            <path d="M6 9l6 6 6-6" stroke="rgba(255,255,255,0.4)" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </summary>
-        <div className="pt-3">{children}</div>
-      </details>
-    );
+function Seccion({ titulo, children }: { titulo: string; children: React.ReactNode }) {
   return (
     <section className="space-y-2">
       <p className="px-1" style={EYEBROW}>{titulo}</p>
@@ -241,9 +229,9 @@ export default function TrainingStats({ endpoint, getToken, compact = false }: {
   }, [data]);
 
   // Ejercicio elegido: récord, 1RM estimado, última vez y evolución.
-  // En la ficha del entrenador (compact) va arriba, tras las métricas.
+  // En la ficha del entrenador (compact) va la primera, con todo visible.
   const seccionEjercicio = (data: TrainingSummary) => (
-    <Seccion titulo={compact ? "Récord y evolución por ejercicio" : "Evolución de carga"}>
+    <Seccion titulo={compact ? "Ejercicio" : "Evolución de carga"}>
               {data.prs.length === 0 ? (
                 <SinDatos />
               ) : (
@@ -257,11 +245,13 @@ export default function TrainingStats({ endpoint, getToken, compact = false }: {
                   >
                     {data.prs.map((p) => <option key={p.ejercicio_id} value={p.ejercicio_id}>{p.nombre}</option>)}
                   </select>
-                  {compact && prActivo && <div className="grid grid-cols-2 gap-2 py-2">
+                  {compact && prActivo && <div className="space-y-2 py-2">
                     <Tile label={rango === "todo" ? "Récord histórico" : "Mejor serie del periodo"} value={prActivo.mejor_peso ? `${num(prActivo.mejor_peso.peso)} kg × ${prActivo.mejor_peso.reps}` : "—"} sub={prActivo.mejor_peso ? fecha(prActivo.mejor_peso.fecha) : "Sin carga registrada"} />
-                    <Tile label="1RM estimado" value={prActivo.rm_estimado ? `~${num(prActivo.rm_estimado.valor)} kg` : "—"} sub="Epley · no medido" />
-                    <Tile label="Series del ejercicio" value={num(prActivo.series_totales)} />
-                    <Tile label="Última vez" value={fecha(prActivo.ultima_fecha)} />
+                    <div className="grid grid-cols-3 gap-2">
+                      <Tile label="1RM est." value={prActivo.rm_estimado ? `~${num(prActivo.rm_estimado.valor)}` : "—"} sub="kg · Epley" />
+                      <Tile label="Series" value={num(prActivo.series_totales)} />
+                      <Tile label="Última vez" value={fecha(prActivo.ultima_fecha)} />
+                    </div>
                   </div>}
                   <p style={{ fontSize: 10, color: MUTED, fontFamily: FONT }}>Carga máxima por sesión (kg)</p>
                   {evolucion == null ? (
@@ -269,10 +259,13 @@ export default function TrainingStats({ endpoint, getToken, compact = false }: {
                   ) : (
                     <>
                       <EvolucionChart puntos={evolucion} />
-                      <button type="button" onClick={() => setVerTabla((v) => !v)} className="text-[10px] tracking-widest uppercase" style={{ color: ACCENT, fontFamily: FONT }}>
-                        {verTabla ? "Ocultar tabla" : "Ver como tabla"}
-                      </button>
-                      {verTabla && (
+                      {!compact && (
+                        <button type="button" onClick={() => setVerTabla((v) => !v)} className="text-[10px] tracking-widest uppercase" style={{ color: ACCENT, fontFamily: FONT }}>
+                          {verTabla ? "Ocultar tabla" : "Ver como tabla"}
+                        </button>
+                      )}
+                      {compact && <p className="pt-2" style={{ fontSize: 10, color: MUTED, fontFamily: FONT }}>Historial del ejercicio</p>}
+                      {(compact || verTabla) && (
                         <table className="w-full" style={{ fontFamily: FONT, borderCollapse: "collapse" }}>
                           <thead><tr><th style={TH}>Fecha</th><th style={TH}>Top</th><th style={TH}>Series</th><th style={TH}>Volumen</th><th style={TH}>1RM est.</th></tr></thead>
                           <tbody>
@@ -329,33 +322,12 @@ export default function TrainingStats({ endpoint, getToken, compact = false }: {
 
       {data && (
         <div className="space-y-5" style={{ opacity: estado === "cargando" ? 0.6 : 1 }}>
-          <div className="grid grid-cols-2 gap-2">
-            <Tile label="Sesiones" value={num(data.totales.sesiones)} sub={frecuencia != null ? `${num(frecuencia)} por semana` : undefined} />
-            <Tile label="Series" value={num(data.totales.series)} />
-            <Tile label="Volumen" value={`${num(data.totales.volumen)} kg`} sub="peso × reps, series hechas" />
-            <Tile label="Peso corporal" value={data.peso_corporal != null ? `${num(data.peso_corporal)} kg` : "—"} sub={data.peso_corporal != null ? "último dato del perfil" : "sin dato"} />
-          </div>
+          {compact ? (
+            <>
+              {/* Ficha del entrenador: todo visible, en vertical. */}
+              {seccionEjercicio(data)}
 
-          {compact && seccionEjercicio(data)}
-
-          <Seccion titulo="Últimos 28 días vs. 28 anteriores" collapsible={compact}>
-            {data.comparativa.actual.sesiones === 0 && data.comparativa.anterior.sesiones === 0 ? (
-              <SinDatos />
-            ) : (
-              <table className="w-full" style={{ fontFamily: FONT, borderCollapse: "collapse" }}>
-                <thead>
-                  <tr><th style={TH}></th><th style={TH}>Actual</th><th style={TH}>Anterior</th><th style={TH}>Cambio</th></tr>
-                </thead>
-                <tbody>
-                  <tr><td style={TD}>Sesiones</td><td style={TD}>{data.comparativa.actual.sesiones}</td><td style={TD}>{data.comparativa.anterior.sesiones}</td><td style={TD}>—</td></tr>
-                  <tr><td style={TD}>Series</td><td style={TD}>{data.comparativa.actual.series}</td><td style={TD}>{data.comparativa.anterior.series}</td><td style={{ ...TD, color: MUTED }}>{delta(data.comparativa.delta_series_pct)}</td></tr>
-                  <tr><td style={TD}>Volumen</td><td style={TD}>{num(data.comparativa.actual.volumen)}</td><td style={TD}>{num(data.comparativa.anterior.volumen)}</td><td style={{ ...TD, color: MUTED }}>{delta(data.comparativa.delta_volumen_pct)}</td></tr>
-                </tbody>
-              </table>
-            )}
-          </Seccion>
-
-          {!compact && <Seccion titulo="Récords por ejercicio">
+          <Seccion titulo="Récords por ejercicio">
             {data.prs.length === 0 ? (
               <SinDatos />
             ) : (
@@ -386,11 +358,16 @@ export default function TrainingStats({ endpoint, getToken, compact = false }: {
                 </p>
               </>
             )}
-          </Seccion>}
+          </Seccion>
 
-          {!compact && seccionEjercicio(data)}
-
-          <Seccion titulo="Series por semana y grupo muscular" collapsible={compact}>
+          <Seccion titulo="Volumen de entrenamiento">
+            <div className="grid grid-cols-2 gap-2 pb-3">
+              <Tile label="Sesiones" value={num(data.totales.sesiones)} sub={frecuencia != null ? `${num(frecuencia)} por semana` : undefined} />
+              <Tile label="Series" value={num(data.totales.series)} />
+              <Tile label="Volumen" value={`${num(data.totales.volumen)} kg`} sub="peso × reps, series hechas" />
+              <Tile label="Peso corporal" value={data.peso_corporal != null ? `${num(data.peso_corporal)} kg` : "—"} sub={data.peso_corporal != null ? "último dato del perfil" : "sin dato"} />
+            </div>
+            <p className="pb-1" style={{ fontSize: 10, color: MUTED, fontFamily: FONT }}>Series por semana y grupo muscular</p>
             {semanas.length === 0 ? (
               <SinDatos />
             ) : (
@@ -410,7 +387,7 @@ export default function TrainingStats({ endpoint, getToken, compact = false }: {
             )}
           </Seccion>
 
-          <Seccion titulo="Distribución muscular" collapsible={compact}>
+          <Seccion titulo="Distribución muscular">
             {data.distribucion.length === 0 ? (
               <SinDatos />
             ) : (
@@ -430,7 +407,24 @@ export default function TrainingStats({ endpoint, getToken, compact = false }: {
             )}
           </Seccion>
 
-          <Seccion titulo="Resumen mensual" collapsible={compact}>
+          <Seccion titulo="Últimos 28 días vs. 28 anteriores">
+            {data.comparativa.actual.sesiones === 0 && data.comparativa.anterior.sesiones === 0 ? (
+              <SinDatos />
+            ) : (
+              <table className="w-full" style={{ fontFamily: FONT, borderCollapse: "collapse" }}>
+                <thead>
+                  <tr><th style={TH}></th><th style={TH}>Actual</th><th style={TH}>Anterior</th><th style={TH}>Cambio</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td style={TD}>Sesiones</td><td style={TD}>{data.comparativa.actual.sesiones}</td><td style={TD}>{data.comparativa.anterior.sesiones}</td><td style={TD}>—</td></tr>
+                  <tr><td style={TD}>Series</td><td style={TD}>{data.comparativa.actual.series}</td><td style={TD}>{data.comparativa.anterior.series}</td><td style={{ ...TD, color: MUTED }}>{delta(data.comparativa.delta_series_pct)}</td></tr>
+                  <tr><td style={TD}>Volumen</td><td style={TD}>{num(data.comparativa.actual.volumen)}</td><td style={TD}>{num(data.comparativa.anterior.volumen)}</td><td style={{ ...TD, color: MUTED }}>{delta(data.comparativa.delta_volumen_pct)}</td></tr>
+                </tbody>
+              </table>
+            )}
+          </Seccion>
+
+          <Seccion titulo="Resumen mensual">
             {data.meses.length === 0 ? (
               <SinDatos />
             ) : (
@@ -459,6 +453,139 @@ export default function TrainingStats({ endpoint, getToken, compact = false }: {
               </>
             )}
           </Seccion>
+            </>
+          ) : (
+            <>
+          <div className="grid grid-cols-2 gap-2">
+            <Tile label="Sesiones" value={num(data.totales.sesiones)} sub={frecuencia != null ? `${num(frecuencia)} por semana` : undefined} />
+            <Tile label="Series" value={num(data.totales.series)} />
+            <Tile label="Volumen" value={`${num(data.totales.volumen)} kg`} sub="peso × reps, series hechas" />
+            <Tile label="Peso corporal" value={data.peso_corporal != null ? `${num(data.peso_corporal)} kg` : "—"} sub={data.peso_corporal != null ? "último dato del perfil" : "sin dato"} />
+          </div>
+
+          <Seccion titulo="Últimos 28 días vs. 28 anteriores">
+            {data.comparativa.actual.sesiones === 0 && data.comparativa.anterior.sesiones === 0 ? (
+              <SinDatos />
+            ) : (
+              <table className="w-full" style={{ fontFamily: FONT, borderCollapse: "collapse" }}>
+                <thead>
+                  <tr><th style={TH}></th><th style={TH}>Actual</th><th style={TH}>Anterior</th><th style={TH}>Cambio</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td style={TD}>Sesiones</td><td style={TD}>{data.comparativa.actual.sesiones}</td><td style={TD}>{data.comparativa.anterior.sesiones}</td><td style={TD}>—</td></tr>
+                  <tr><td style={TD}>Series</td><td style={TD}>{data.comparativa.actual.series}</td><td style={TD}>{data.comparativa.anterior.series}</td><td style={{ ...TD, color: MUTED }}>{delta(data.comparativa.delta_series_pct)}</td></tr>
+                  <tr><td style={TD}>Volumen</td><td style={TD}>{num(data.comparativa.actual.volumen)}</td><td style={TD}>{num(data.comparativa.anterior.volumen)}</td><td style={{ ...TD, color: MUTED }}>{delta(data.comparativa.delta_volumen_pct)}</td></tr>
+                </tbody>
+              </table>
+            )}
+          </Seccion>
+
+          <Seccion titulo="Récords por ejercicio">
+            {data.prs.length === 0 ? (
+              <SinDatos />
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full" style={{ fontFamily: FONT, borderCollapse: "collapse" }}>
+                    <thead><tr><th style={TH}>Ejercicio</th><th style={TH}>Mejor serie</th><th style={TH}>1RM est.*</th></tr></thead>
+                    <tbody>
+                      {data.prs.map((p) => (
+                        <tr key={p.ejercicio_id} style={{ borderTop: "0.5px solid rgba(255,255,255,0.05)" }}>
+                          <td style={TD}>{p.nombre}</td>
+                          <td style={TD}>
+                            {p.mejor_peso ? (
+                              <>
+                                {num(p.mejor_peso.peso)} kg × {p.mejor_peso.reps}
+                                <span style={{ display: "block", fontSize: 10, color: MUTED }}>{fecha(p.mejor_peso.fecha)}</span>
+                              </>
+                            ) : "—"}
+                          </td>
+                          <td style={{ ...TD, color: MUTED }}>{p.rm_estimado ? `~${num(p.rm_estimado.valor)} kg` : "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="mt-2" style={{ fontSize: 10, color: MUTED, fontFamily: FONT, lineHeight: 1.4 }}>
+                  * Estimación con la fórmula de Epley a partir de series de 1–12 repeticiones. No es un 1RM medido.
+                </p>
+              </>
+            )}
+          </Seccion>
+
+          {seccionEjercicio(data)}
+
+          <Seccion titulo="Series por semana y grupo muscular">
+            {semanas.length === 0 ? (
+              <SinDatos />
+            ) : (
+              <ul className="space-y-2" style={{ fontFamily: FONT }}>
+                {semanas.map((w) => (
+                  <li key={w.semana} style={{ borderTop: "0.5px solid rgba(255,255,255,0.05)", paddingTop: 6 }}>
+                    <div className="flex justify-between" style={{ fontSize: 12, color: "rgba(255,255,255,0.85)" }}>
+                      <span>Semana del {fecha(w.semana)}</span>
+                      <span style={{ fontVariantNumeric: "tabular-nums" }}>{w.sesiones} ses. · {w.series} series · {num(w.volumen)} kg</span>
+                    </div>
+                    <p style={{ fontSize: 11, color: MUTED, marginTop: 2 }}>
+                      {Object.entries(w.series_por_grupo).sort((a, b) => b[1] - a[1]).map(([g, n]) => `${g} ${n}`).join(" · ") || "—"}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Seccion>
+
+          <Seccion titulo="Distribución muscular">
+            {data.distribucion.length === 0 ? (
+              <SinDatos />
+            ) : (
+              <ul className="space-y-1.5" style={{ fontFamily: FONT }}>
+                {data.distribucion.map((d) => (
+                  <li key={d.grupo}>
+                    <div className="flex justify-between" style={{ fontSize: 11, color: "rgba(255,255,255,0.8)" }}>
+                      <span>{d.grupo}</span>
+                      <span style={{ fontVariantNumeric: "tabular-nums", color: MUTED }}>{d.series} series · {num(d.pct)} %</span>
+                    </div>
+                    <div className="mt-1 h-1.5 rounded-full" style={{ background: "rgba(255,255,255,0.06)" }}>
+                      <div className="h-1.5 rounded-full" style={{ width: `${Math.max(2, d.pct)}%`, background: ACCENT }} />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Seccion>
+
+          <Seccion titulo="Resumen mensual">
+            {data.meses.length === 0 ? (
+              <SinDatos />
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full" style={{ fontFamily: FONT, borderCollapse: "collapse" }}>
+                    <thead><tr><th style={TH}>Mes</th><th style={TH}>Ses.</th><th style={TH}>Series</th><th style={TH}>Volumen</th><th style={TH}>PRs</th><th style={TH}>RPE</th><th style={TH}>Min</th></tr></thead>
+                    <tbody>
+                      {data.meses.map((m) => (
+                        <tr key={m.mes} style={{ borderTop: "0.5px solid rgba(255,255,255,0.05)" }}>
+                          <td style={{ ...TD, textTransform: "capitalize" }}>{mesLabel(m.mes)}</td>
+                          <td style={TD}>{m.sesiones}</td>
+                          <td style={TD}>{m.series}</td>
+                          <td style={TD}>{num(m.volumen)}</td>
+                          <td style={TD}>{m.prs}</td>
+                          <td style={TD}>{m.rpe_medio != null ? num(m.rpe_medio) : "—"}</td>
+                          <td style={TD}>{m.duracion_media != null ? num(m.duracion_media) : "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="mt-2" style={{ fontSize: 10, color: MUTED, fontFamily: FONT, lineHeight: 1.4 }}>
+                  PRs: veces que se superó el mejor peso previo de un ejercicio dentro del periodo elegido.
+                </p>
+              </>
+            )}
+          </Seccion>
+            </>
+          )}
         </div>
       )}
     </div>

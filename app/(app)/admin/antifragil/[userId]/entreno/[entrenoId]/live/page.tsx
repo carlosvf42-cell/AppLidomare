@@ -20,6 +20,7 @@ export default function EntrenoLivePage() {
   const searchParams = useSearchParams();
   const prefillRaw = searchParams.get("prefill");
   const prefillSesionId = prefillRaw && /^[0-9a-f-]{36}$/i.test(prefillRaw) ? prefillRaw : null;
+  const directo = searchParams.get("directo") === "1" && !prefillSesionId;
   const userId =
     typeof rawParams?.userId === "string"
       ? rawParams.userId
@@ -66,6 +67,7 @@ export default function EntrenoLivePage() {
       nombre={null}
       blocks={[]}
       prefillSesionId={prefillSesionId}
+      directo={directo}
     />
   );
 }

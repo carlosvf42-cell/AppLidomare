@@ -220,8 +220,10 @@ export function startMock(world, port = 54321) {
         return reply(rows);
       }
       if (req.method === "DELETE") {
+        const removed = t.filter(match);
         world.tables[mRest[1]] = t.filter((r) => !match(r));
-        return reply([]);
+        // Como PostgREST: con Prefer return=representation devuelve lo borrado.
+        return reply((req.headers.prefer ?? "").includes("return=representation") ? removed : []);
       }
     }
     if (p.startsWith("/rest/v1/rpc/")) return send(res, 200, []);

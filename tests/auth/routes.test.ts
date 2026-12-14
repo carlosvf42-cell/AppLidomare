@@ -209,3 +209,72 @@ describe("sesiones activas: sin falsos «Reanudar» y sin perder recuperaciones 
     expect((await estado(IDS.clientA, TOKENS.clientA)).status).toBe(403);
   });
 });
+
+describe("descartar un entreno sin terminar", () => {
+  const S_DONE = "53535353-5353-4535-8535-535353535353";
+  const E_VACIO = "e4e4e4e4-e4e4-4e4e-8e4e-e4e4e4e4e4e4";
+  const S_VACIO = "54545454-5454-4545-8545-545454545454";
+  const descartar = (sesionId: string, userId = IDS.clientA, token = TOKENS.trainer) =>
+    call(sesionPatch.DELETE, req("/x", { method: "DELETE", token }), params({ userId, sesionId }));
+  const detalle = async () =>
+    (await (await call(cliente.GET, req("/x", { token: TOKENS.trainer }), params({ userId: IDS.clientA }))).json());
+
+  it("elimina solo la sesión pendiente: deja de estar activa, no empieza otra y conserva lo guardado", async () => {
+    world.table("sesiones").push({ id: S_DONE, user_id: IDS.clientA, entreno_id: E1, origen: "admin", completada: true, fecha: "2026-11-20", created_at: haceMin(60 * 24 * 10) });
+    world.table("series_realizadas").push({ id: "sr-ok", sesion_id: S_DONE, ejercicio_catalogo_id: CAT, numero_serie: 1, peso: 60, repeticiones: 8, completada: true });
+    expect((await detalle()).sesion_activa).toMatchObject({ sesion_id: S1 });
+    const sesionesAntes = world.table("sesiones").length;
+
+    const r = await descartar(S1);
+    expect(r.status).toBe(200);
+    expect((await detalle()).sesion_activa).toBeNull();
+    expect(world.table("sesiones").map((s) => s.id)).toEqual([S_DONE]);
+    expect(world.table("sesiones").length).toBe(sesionesAntes - 1); // no se crea ninguna nueva
+    expect(world.table("series_realizadas").map((s) => s.id)).toEqual(["sr-ok"]);
+    // El entreno con nombre y bloques se conserva.
+    expect(world.table("entrenos_antifragil").find((e) => e.id === E1)).toBeTruthy();
+  });
+
+  it("borra los restos de un guardado a medias de esa sesión (y solo de esa)", async () => {
+    world.table("series_realizadas").push(
+      { id: "sr-parcial", sesion_id: S1, numero_serie: 1, peso: 50, repeticiones: 5, completada: true },
+      { id: "sr-otra", sesion_id: "otra", numero_serie: 1, peso: 50, repeticiones: 5, completada: true }
+    );
+    expect((await descartar(S1)).status).toBe(200);
+    expect(world.table("series_realizadas").map((s) => s.id)).toEqual(["sr-otra"]);
+  });
+
+  it("nunca descarta una sesión guardada", async () => {
+    world.table("sesiones")[0].completada = true;
+    const r = await descartar(S1);
+    expect(r.status).toBe(409);
+    expect(world.table("sesiones")).toHaveLength(1);
+    expect(world.table("sesiones")[0]).toMatchObject({ id: S1, completada: true });
+  });
+
+  it("«Entrenar ahora» vacío y sin usar: el entreno fantasma también desaparece", async () => {
+    world.table("entrenos_antifragil").push({ id: E_VACIO, user_id: IDS.clientA, nombre: null, estado: "programado" });
+    world.table("sesiones").push({ id: S_VACIO, user_id: IDS.clientA, entreno_id: E_VACIO, origen: "admin", completada: false, fecha: "2026-12-01", created_at: haceMin(1) });
+    const r = await descartar(S_VACIO);
+    expect(r.status).toBe(200);
+    expect((await r.json()).entreno_eliminado).toBe(true);
+    expect(world.table("entrenos_antifragil").map((e) => e.id)).toEqual([E1]);
+  });
+
+  it("un entreno sin nombre pero con bloques añadidos se conserva", async () => {
+    world.table("entrenos_antifragil").push({ id: E_VACIO, user_id: IDS.clientA, nombre: null, estado: "programado" });
+    world.table("bloques_fuerza").push({ id: "bf-vacio", entreno_id: E_VACIO, orden: 0 });
+    world.table("sesiones").push({ id: S_VACIO, user_id: IDS.clientA, entreno_id: E_VACIO, origen: "admin", completada: false, fecha: "2026-12-01", created_at: haceMin(1) });
+    const r = await descartar(S_VACIO);
+    expect((await r.json()).entreno_eliminado).toBe(false);
+    expect(world.table("entrenos_antifragil").find((e) => e.id === E_VACIO)).toBeTruthy();
+  });
+
+  it("autorización: sin token 401, cliente 403, sesión de otro cliente 404, id no-uuid 404", async () => {
+    expect((await call(sesionPatch.DELETE, req("/x", { method: "DELETE" }), params({ userId: IDS.clientA, sesionId: S1 }))).status).toBe(401);
+    expect((await descartar(S1, IDS.clientA, TOKENS.clientA)).status).toBe(403);
+    expect((await descartar(S1, IDS.clientB)).status).toBe(404);
+    expect((await descartar("../x")).status).toBe(404);
+    expect(world.table("sesiones")).toHaveLength(1);
+  });
+});
