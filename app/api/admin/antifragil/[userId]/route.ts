@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireTrainerForClient } from "@/lib/auth/guards";
-import { getActiveTrainerSessions } from "@/lib/antifragil/activeSessions";
+import { getActiveTrainerSessionsSafe } from "@/lib/antifragil/activeSessions";
 
 
 
@@ -41,7 +41,7 @@ export async function GET(
         .order("fecha", { ascending: false })
         .order("created_at", { ascending: false })
         .limit(5),
-      getActiveTrainerSessions(supabase, [userId]),
+      getActiveTrainerSessionsSafe(supabase, [userId]),
     ]);
 
     if (userRes.error || !userRes.data?.user) {

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { getActiveTrainerSessions } from "./activeSessions";
+import { getActiveTrainerSessionsSafe } from "./activeSessions";
 
 export type ClienteResumen = {
   id: string;
@@ -30,8 +30,8 @@ export async function listAntifragilClients(db: SupabaseClient): Promise<Cliente
   }
 
   const idList = users.map((u) => u.id);
-  const activa = await getActiveTrainerSessions(db, idList);
   if (!idList.length) return [];
+  const activa = await getActiveTrainerSessionsSafe(db, idList);
   const { data: hechas } = await db
     .from("sesiones")
     .select("user_id, fecha")

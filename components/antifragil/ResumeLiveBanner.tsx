@@ -30,7 +30,8 @@ export default function ResumeLiveBanner() {
         if (!data.session) return;
         const res = await fetch(`/api/admin/antifragil/${a.userId}/sesiones/${draft.sesionId}?estado=1`, { headers: { Authorization: `Bearer ${data.session.access_token}` }, cache: "no-store" });
         if (!isCurrent()) return;
-        if (!res.ok) { if (res.status >= 500) setActive(a); return; }
+        // 404: la sesión ya no existe, pero lo marcado sigue en este dispositivo y se puede recuperar.
+        if (!res.ok) { if (res.status >= 500 || res.status === 404) setActive(a); return; }
         const state = await res.json();
         if (!isCurrent()) return;
         if (state.entreno_id !== a.entrenoId) return;

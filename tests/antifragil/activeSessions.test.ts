@@ -24,4 +24,8 @@ describe("indicador de sesiones activas", () => {
   it("no resucita un entrenamiento con sesión guardada aunque figure programado", () => {
     expect(selectActiveSessions([row("saved","a","w1",60000,true),row("pending","a","w1",1000)],workouts,now).size).toBe(0);
   });
+  it("tolera unos minutos de desfase de reloj entre base de datos y servidor", () => {
+    expect(selectActiveSessions([row("skew","b","w3",-60_000)],workouts,now).get("b")?.sesion_id).toBe("skew");
+    expect(selectActiveSessions([row("futuro","b","w3",-60 * 60_000)],workouts,now).size).toBe(0);
+  });
 });

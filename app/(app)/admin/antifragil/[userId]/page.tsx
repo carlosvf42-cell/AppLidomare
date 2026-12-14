@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createBrowserClient } from "@supabase/ssr";
 import IniciarSesion from "@/components/antifragil/IniciarSesion";
 import TrainingStats from "@/components/antifragil/TrainingStats";
@@ -159,6 +159,64 @@ function Chevron({ open }: { open: boolean }) {
   );
 }
 
+type Tab = "entrenos" | "progreso" | "historial" | "datos";
+const TABS: ReadonlyArray<{ id: Tab; label: string }> = [
+  { id: "entrenos", label: "Entrenos" },
+  { id: "progreso", label: "Progreso" },
+  { id: "historial", label: "Historial" },
+  { id: "datos", label: "Datos" },
+];
+const esTab = (v: string | null): v is Tab => TABS.some((t) => t.id === v);
+const HISTORIAL_PASO = 10;
+
+/** Tarjeta de métrica (mismo estilo que las estadísticas del cliente). */
+function Metrica({ label, value, sub }: { label: string; value: string; sub?: string }) {
+  return (
+    <div className="rounded-2xl px-3 py-3 min-w-0" style={GLASS}>
+      <p className="truncate" style={{ fontSize: 9, letterSpacing: "0.18em", textTransform: "uppercase", color: "rgba(255,255,255,0.4)", fontFamily: "var(--font-ui)" }}>{label}</p>
+      <p className="mt-1 truncate" style={{ fontSize: 18, color: "rgba(255,255,255,0.95)", fontFamily: "var(--font-ui)", fontVariantNumeric: "tabular-nums" }}>{value}</p>
+      {sub && <p className="mt-0.5 truncate" style={{ fontSize: 10, color: "rgba(255,255,255,0.45)", fontFamily: "var(--font-ui)" }}>{sub}</p>}
+    </div>
+  );
+}
+
+/** Apartado secundario desplegable. */
+function Desplegable({ titulo, contador, abierto, onToggle, children }: { titulo: string; contador?: string | number; abierto: boolean; onToggle: () => void; children: React.ReactNode }) {
+  return (
+    <section>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={abierto}
+        className="w-full rounded-2xl px-4 py-3.5 flex items-center gap-3 transition-all active:scale-[0.99]"
+        style={GLASS}
+      >
+        <div className="flex-1 text-left">
+          <p style={EYEBROW}>{titulo}</p>
+        </div>
+        {contador != null && (
+          <span className="text-[10px] font-mono tabular-nums mr-1" style={{ color: "rgba(255,255,255,0.3)", fontFamily: "var(--font-ui)" }}>
+            {contador}
+          </span>
+        )}
+        <Chevron open={abierto} />
+      </button>
+      {abierto && <div className="mt-3">{children}</div>}
+    </section>
+  );
+}
+
+function diasDesde(fecha: string): string {
+  const d = new Date(fecha + "T12:00:00");
+  const hoy = new Date();
+  hoy.setHours(12, 0, 0, 0);
+  const n = Math.round((hoy.getTime() - d.getTime()) / 86_400_000);
+  if (Number.isNaN(n)) return "";
+  if (n <= 0) return "Hoy";
+  if (n === 1) return "Ayer";
+  return `${n} días`;
+}
+
 function formatFecha(fecha: string): string {
   const d = new Date(fecha + "T12:00:00");
   return d.toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" });
@@ -166,6 +224,7 @@ function formatFecha(fecha: string): string {
 
 export default function ClienteDetailPage() {
   const router = useRouter();
+  const pathname = usePathname();
   const rawParams = useParams();
   const searchParams = useSearchParams();
   const autoIniciar = searchParams.get("iniciar") === "1";
@@ -188,9 +247,23 @@ export default function ClienteDetailPage() {
   const [duplicandoId, setDuplicandoId] = useState<string | null>(null);
   const [borrandoId, setBorrandoId] = useState<string | null>(null);
   const [iniciandoVacio, setIniciandoVacio] = useState(false);
-  const [tab, setTab] = useState<"resumen" | "progreso" | "historial" | "datos">("resumen");
+  // El apartado vive en la URL (?tab=): al volver de una sesión se queda donde estaba.
+  const tabUrl = searchParams.get("tab");
+  const [tab, setTabState] = useState<Tab>(esTab(tabUrl) ? tabUrl : "entrenos");
+  useEffect(() => {
+    if (esTab(tabUrl)) setTabState(tabUrl);
+  }, [tabUrl]);
+  function setTab(t: Tab) {
+    setTabState(t);
+    const qs = new URLSearchParams(searchParams.toString());
+    qs.set("tab", t);
+    qs.delete("iniciar");
+    router.replace(`${pathname}?${qs}`, { scroll: false });
+  }
   const [siguientesOpen, setSiguientesOpen] = useState(false);
-  const [historialClienteOpen, setHistorialClienteOpen] = useState(true);
+  const [rutinaOpen, setRutinaOpen] = useState(false);
+  const [historialVisibles, setHistorialVisibles] = useState(HISTORIAL_PASO);
+  const [sesiones28, setSesiones28] = useState(0);
   const [historialCliente, setHistorialCliente] = useState<SesionCliente[]>([]);
   const [historialClienteLoading, setHistorialClienteLoading] = useState(true);
   const [rutinaActiva, setRutinaActiva] = useState<{ id: string; nombre: string } | null>(null);
@@ -337,6 +410,8 @@ export default function ClienteDetailPage() {
       .limit(50)
       .then(({ data }) => {
         const rows = (data ?? []) as any[];
+        const hace28 = new Date(Date.now() - 28 * 86_400_000).toISOString().slice(0, 10);
+        setSesiones28(rows.filter((s) => typeof s.fecha === "string" && s.fecha >= hace28).length);
         setHistorialCliente(
           rows.map((s) => {
             const rd = Array.isArray(s.rutina_dias) ? s.rutina_dias[0] : s.rutina_dias;
@@ -384,7 +459,7 @@ export default function ClienteDetailPage() {
   }
 
   const nombre = data.user.full_name?.trim() || data.user.email.split("@")[0];
-  const tabs = [{ id: "resumen", label: "Entrenos" }, { id: "progreso", label: "Progreso" }, { id: "historial", label: "Historial" }, { id: "datos", label: "Datos" }] as const;
+  const ultimaGuardada = data.sesiones[0] ?? null;
 
   return (
     <div className="min-h-screen" style={{ background: "#080808" }}>
@@ -423,10 +498,38 @@ export default function ClienteDetailPage() {
       </div>
 
       <div className="px-4 pb-16 space-y-6">
-        <div className="flex gap-1" role="group" aria-label="Apartados del cliente">
-          {tabs.map(t => <button key={t.id} type="button" aria-pressed={tab === t.id} onClick={() => setTab(t.id)} className="flex-1 rounded-xl py-3 text-xs font-medium" style={{ background: tab === t.id ? "rgba(42,191,191,0.12)" : "rgba(255,255,255,0.04)", color: tab === t.id ? "#2abfbf" : "rgba(255,255,255,0.65)", border: "0.5px solid rgba(255,255,255,0.08)" }}>{t.label}</button>)}
+        <div
+          className="sticky z-20 -mx-4 px-4 py-2"
+          style={{ top: 0, background: "rgba(8,8,8,0.82)", backdropFilter: "blur(16px)", WebkitBackdropFilter: "blur(16px)" }}
+        >
+          <div className="flex gap-1 p-1 rounded-2xl" role="tablist" aria-label="Apartados del cliente" style={{ background: "rgba(255,255,255,0.04)", border: "0.5px solid rgba(255,255,255,0.08)" }}>
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.id}
+                onClick={() => setTab(t.id)}
+                className="flex-1 rounded-xl py-2.5 text-[11px] font-semibold tracking-wider uppercase transition-colors"
+                style={{
+                  background: tab === t.id ? "rgba(42,191,191,0.14)" : "transparent",
+                  color: tab === t.id ? "#2abfbf" : "rgba(255,255,255,0.55)",
+                  border: tab === t.id ? "0.5px solid rgba(42,191,191,0.4)" : "0.5px solid transparent",
+                  fontFamily: "var(--font-ui)",
+                }}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
         </div>
-        {tab === "resumen" && <>
+        {tab === "entrenos" && <>
+        {/* Métricas rápidas */}
+        <div className="grid grid-cols-3 gap-2">
+          <Metrica label="Último" value={ultimaGuardada ? diasDesde(ultimaGuardada.fecha) : "—"} sub={ultimaGuardada ? formatFechaCorta(ultimaGuardada.fecha) : "sin entrenos"} />
+          <Metrica label="28 días" value={historialClienteLoading ? "…" : String(sesiones28)} sub={sesiones28 === 1 ? "sesión" : "sesiones"} />
+          <Metrica label="Programados" value={String(data.entrenos.length)} sub={data.entrenos.length === 1 ? "entreno" : "entrenos"} />
+        </div>
         {/* CTA: Entrenar ahora — crea entreno vacío y entra DIRECTAMENTE en modo en vivo */}
         <div className="space-y-2">
           {liveActive ? (
@@ -506,30 +609,26 @@ export default function ClienteDetailPage() {
         </div>
 
 
-          {data.sesiones[0] && <Link href={`/admin/antifragil/${data.user.id}/sesion/${data.sesiones[0].id}`} className="block rounded-2xl p-4" style={GLASS}>
-            <p style={EYEBROW}>Último entreno guardado</p>
-            <p className="mt-2 text-sm" style={{ color: "rgba(255,255,255,0.9)" }}>{formatFecha(data.sesiones[0].fecha)}</p>
-            <p className="mt-1 text-xs" style={{ color: "rgba(255,255,255,0.5)" }}>Ver sesión completa →</p>
-          </Link>}
-        {/* Siguientes entrenos */}
-        <section>
-          <button
-            type="button"
-            onClick={() => setSiguientesOpen((v) => !v)}
-            className="w-full rounded-2xl px-4 py-3.5 flex items-center gap-3 transition-all active:scale-[0.99]"
-            style={GLASS}
-          >
-            <div className="flex-1 text-left">
-              <p style={EYEBROW}>Siguientes entrenos</p>
-            </div>
-            <span className="text-[10px] font-mono tabular-nums mr-1" style={{ color: "rgba(255,255,255,0.3)", fontFamily: "var(--font-ui)" }}>
-              {data.entrenos.length}
-            </span>
-            <Chevron open={siguientesOpen} />
-          </button>
-
-          {siguientesOpen && (data.entrenos.length === 0 ? (
-            <div className="mt-3 rounded-2xl px-5 py-8 text-center" style={GLASS}>
+          {ultimaGuardada && (
+            <Link href={`/admin/antifragil/${data.user.id}/sesion/${ultimaGuardada.id}`} className="block rounded-2xl px-4 py-3.5" style={{ ...GLASS, textDecoration: "none" }}>
+              <div className="flex items-center justify-between gap-3">
+                <p style={EYEBROW}>Último entreno guardado</p>
+                <span style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", fontFamily: "var(--font-ui)" }}>{formatFecha(ultimaGuardada.fecha)}</span>
+              </div>
+              <p className="mt-1.5 truncate" style={{ fontSize: 15, color: "rgba(255,255,255,0.92)", fontFamily: "var(--font-serif)" }}>
+                {ultimaGuardada.entrenos_antifragil?.nombre || "Sesión Antifrágil"}
+              </p>
+              <div className="mt-1 flex items-center gap-3" style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", fontFamily: "var(--font-ui)" }}>
+                {ultimaGuardada.duracion_minutos != null && <span>{ultimaGuardada.duracion_minutos} min</span>}
+                {ultimaGuardada.rpe != null && <span>RPE {ultimaGuardada.rpe}/10</span>}
+                <span className="ml-auto" style={{ color: "#2abfbf" }}>Ver sesión →</span>
+              </div>
+            </Link>
+          )}
+        {/* Siguientes entrenos (secundario) */}
+        <Desplegable titulo="Siguientes entrenos" contador={data.entrenos.length} abierto={siguientesOpen} onToggle={() => setSiguientesOpen((v) => !v)}>
+          {data.entrenos.length === 0 ? (
+            <div className="rounded-2xl px-5 py-8 text-center" style={GLASS}>
               <p style={{ fontSize: 13, color: "rgba(255,255,255,0.4)", fontFamily: "var(--font-ui)", lineHeight: 1.5 }}>
                 Sin entrenos programados
               </p>
@@ -538,7 +637,7 @@ export default function ClienteDetailPage() {
               </p>
             </div>
           ) : (
-            <div className="mt-3 space-y-2">
+            <div className="space-y-2">
               {data.entrenos.map((e) => {
                 const meta = tipoMeta(e.tipo);
                 return (
@@ -632,12 +731,11 @@ export default function ClienteDetailPage() {
                 );
               })}
             </div>
-          ))}
-        </section>
+          )}
+        </Desplegable>
 
-        {/* Rutina de usuario */}
-        <section>
-          <p className="mb-3 px-1" style={EYEBROW}>Rutina de usuario</p>
+        {/* Rutina de usuario (secundario) */}
+        <Desplegable titulo="Rutina de usuario" contador={rutinaLoading ? "…" : rutinaActiva ? "activa" : "sin rutina"} abierto={rutinaOpen} onToggle={() => setRutinaOpen((v) => !v)}>
           {rutinaLoading ? (
             <div className="rounded-2xl px-6 py-8 flex items-center justify-center" style={GLASS}>
               <div className="w-4 h-4 border border-[#2abfbf] border-t-transparent rounded-full animate-spin" />
@@ -710,14 +808,13 @@ export default function ClienteDetailPage() {
               </Link>
             </div>
           )}
-        </section>
+        </Desplegable>
 
 
         </>}
         {tab === "progreso" && <>
         {/* Estadísticas (solo series completadas de sesiones guardadas) */}
         <section>
-          <p className="mb-3 px-1" style={EYEBROW}>Estadísticas</p>
           <TrainingStats key={data.user.id} endpoint={`/api/admin/antifragil/${data.user.id}/estadisticas`} getToken={getToken} compact />
         </section>
 
@@ -725,46 +822,36 @@ export default function ClienteDetailPage() {
         {tab === "historial" && <>
         {/* Historial — único listado consolidado: usuario + admin */}
         <section>
-          <button
-            type="button"
-            onClick={() => setHistorialClienteOpen((v) => !v)}
-            className="w-full rounded-2xl px-4 py-3.5 flex items-center gap-3 transition-all active:scale-[0.99]"
-            style={GLASS}
-          >
-            <div className="flex-1 text-left">
-              <p style={EYEBROW}>Historial</p>
-            </div>
-            <span className="text-[10px] font-mono tabular-nums mr-1" style={{ color: "rgba(255,255,255,0.3)", fontFamily: "var(--font-ui)" }}>
-              {historialClienteLoading ? "…" : historialCliente.length}
+          <div className="flex items-baseline justify-between px-1 mb-3">
+            <p style={EYEBROW}>Sesiones guardadas</p>
+            <span className="text-[10px] font-mono tabular-nums" style={{ color: "rgba(255,255,255,0.3)", fontFamily: "var(--font-ui)" }}>
+              {historialClienteLoading ? "…" : historialCliente.length >= 50 ? "últimas 50" : historialCliente.length}
             </span>
-            <Chevron open={historialClienteOpen} />
-          </button>
+          </div>
 
-          {historialClienteOpen && (
+          {(
             historialClienteLoading ? (
-              <div className="mt-3 rounded-2xl px-5 py-8 flex items-center justify-center" style={GLASS}>
+              <div className="rounded-2xl px-5 py-8 flex items-center justify-center" style={GLASS}>
                 <div className="w-4 h-4 border border-[#2abfbf] border-t-transparent rounded-full animate-spin" />
               </div>
             ) : historialCliente.length === 0 ? (
-              <div className="mt-3 rounded-2xl px-5 py-8 text-center" style={GLASS}>
+              <div className="rounded-2xl px-5 py-8 text-center" style={GLASS}>
                 <p style={{ fontSize: 13, color: "rgba(255,255,255,0.4)", fontFamily: "var(--font-ui)", lineHeight: 1.5 }}>
                   El cliente todavía no ha registrado ninguna sesión
                 </p>
               </div>
             ) : (
-              <div className="mt-3 space-y-2">
-                {historialCliente.map((s) => {
+              <div className="space-y-2">
+                {historialCliente.slice(0, historialVisibles).map((s) => {
                   const isAdmin = s.origen === "admin";
                   const detailHref = isAdmin
                     ? `/admin/antifragil/${data.user.id}/sesion/${s.id}`
                     : `/rutinas/sesion/${s.id}`;
                   // Título principal: nombre del entreno (admin) o día de rutina (usuario) o "Día libre".
                   const titulo = isAdmin
-                    ? (s.entreno_nombre || "Sin nombre")
+                    ? (s.entreno_nombre || "Sesión Antifrágil")
                     : (s.dia_nombre || "Día libre");
-                  const subtitle = isAdmin
-                    ? formatFechaCorta(s.fecha)
-                    : `${s.rutina_nombre ? `${s.rutina_nombre} · ` : ""}${formatFechaCorta(s.fecha)}`;
+                  const subtitle = isAdmin ? null : s.rutina_nombre;
                   const tipo = isAdmin ? (s.tipo_resumen ?? "") : "";
                   const meta = isAdmin ? tipoMeta(tipo) : null;
                   return (
@@ -819,9 +906,11 @@ export default function ClienteDetailPage() {
                         <p className="truncate mb-0.5" style={{ fontSize: 13, color: "rgba(255,255,255,0.85)", fontFamily: "var(--font-ui)", letterSpacing: "0.02em" }}>
                           {titulo}
                         </p>
-                        <p className="truncate" style={{ fontSize: 11, color: "rgba(255,255,255,0.35)", fontFamily: "var(--font-ui)" }}>
-                          {subtitle}
-                        </p>
+                        {subtitle && (
+                          <p className="truncate" style={{ fontSize: 11, color: "rgba(255,255,255,0.35)", fontFamily: "var(--font-ui)" }}>
+                            {subtitle}
+                          </p>
+                        )}
                       </Link>
                       <div className="flex items-center justify-between gap-3 mt-2">
                         <div className="flex items-center gap-3" style={{ fontSize: 11, color: "rgba(255,255,255,0.35)", fontFamily: "var(--font-ui)", letterSpacing: "0.02em" }}>
@@ -830,19 +919,6 @@ export default function ClienteDetailPage() {
                         </div>
                         {isAdmin && s.entreno_id && (
                           <div className="flex items-center gap-1.5">
-                            <Link
-                              href={detailHref}
-                              className="text-[10px] font-semibold tracking-widest uppercase active:scale-[0.97] px-3 py-1.5 rounded-lg"
-                              style={{
-                                background: "rgba(255,255,255,0.04)",
-                                border: "0.5px solid rgba(255,255,255,0.12)",
-                                color: "rgba(255,255,255,0.6)",
-                                fontFamily: "var(--font-ui)",
-                                textDecoration: "none",
-                              }}
-                            >
-                              Ver
-                            </Link>
                             <button
                               type="button"
                               onClick={() => duplicar(s.entreno_id!)}
@@ -863,6 +939,16 @@ export default function ClienteDetailPage() {
                     </div>
                   );
                 })}
+                {historialCliente.length > historialVisibles && (
+                  <button
+                    type="button"
+                    onClick={() => setHistorialVisibles((n) => n + HISTORIAL_PASO)}
+                    className="w-full py-3 rounded-xl text-[10px] font-semibold tracking-widest uppercase"
+                    style={{ background: "rgba(255,255,255,0.04)", border: "0.5px solid rgba(255,255,255,0.12)", color: "rgba(255,255,255,0.7)", fontFamily: "var(--font-ui)" }}
+                  >
+                    Ver más ({historialCliente.length - historialVisibles})
+                  </button>
+                )}
               </div>
             )
           )}
