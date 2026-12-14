@@ -18,3 +18,14 @@ export function createAnonServerClient(): SupabaseClient {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 }
+
+/**
+ * Cliente que actúa COMO el usuario del token: PostgREST aplica RLS con su
+ * auth.uid(). Para lecturas del propio cliente (Progreso, MCP).
+ */
+export function createUserClient(accessToken: string): SupabaseClient {
+  return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
+    auth: { autoRefreshToken: false, persistSession: false },
+    global: { headers: { Authorization: `Bearer ${accessToken}` } },
+  });
+}

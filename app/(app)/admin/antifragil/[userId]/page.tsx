@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { createBrowserClient } from "@supabase/ssr";
-import ProgresoSection from "@/components/ProgresoSection";
+import IniciarSesion from "@/components/antifragil/IniciarSesion";
+import TrainingStats from "@/components/antifragil/TrainingStats";
+import TrainerNotes from "@/components/antifragil/TrainerNotes";
 
 import { isAdmin } from "@/lib/admin";
 import { clearLiveDraft, loadLiveActive, type LiveActive } from "@/lib/liveDraft";
@@ -37,6 +39,8 @@ type ClienteData = {
     entreno_id: string;
     entrenos_antifragil: { tipo: string; nombre: string | null } | null;
   }>;
+  /** Sesión iniciada y sin guardar (puede estar en otro dispositivo). */
+  sesion_activa?: { sesion_id: string; entreno_id: string; desde: string } | null;
 };
 
 type SesionCliente = {
@@ -163,6 +167,12 @@ function formatFecha(fecha: string): string {
 export default function ClienteDetailPage() {
   const router = useRouter();
   const rawParams = useParams();
+  const searchParams = useSearchParams();
+  const autoIniciar = searchParams.get("iniciar") === "1";
+  const getToken = useCallback(async () => {
+    const { data } = await getSupabase().auth.getSession();
+    return data.session?.access_token ?? null;
+  }, []);
   const userId =
     typeof rawParams?.userId === "string"
       ? rawParams.userId
@@ -542,22 +552,34 @@ export default function ClienteDetailPage() {
               </button>
             </>
           ) : (
-          <button
-            type="button"
-            onClick={iniciarEntrenoVacio}
-            disabled={iniciandoVacio}
-            className="w-full py-4 rounded-2xl text-sm font-semibold tracking-widest uppercase transition-all active:scale-[0.98] text-center disabled:opacity-60"
-            style={{
-              background: "#2abfbf",
-              color: "#000",
-              fontFamily: "var(--font-ui)",
-              boxShadow: "0 4px 24px rgba(42,191,191,0.4), inset 0 1px 0 rgba(255,255,255,0.25)",
-              border: "none",
-              cursor: iniciandoVacio ? "wait" : "pointer",
-            }}
-          >
-            {iniciandoVacio ? "Iniciando…" : "Entrenar ahora"}
-          </button>
+            <>
+              {data.sesion_activa && (
+                <div className="rounded-2xl px-4 py-3 space-y-2" style={{ background: "rgba(255,200,80,0.06)", border: "0.5px solid rgba(255,200,80,0.25)" }}>
+                  <p className="text-xs" style={{ color: "rgba(255,220,150,0.95)", fontFamily: "var(--font-ui)", lineHeight: 1.5 }}>
+                    Hay una sesión iniciada el {new Date(data.sesion_activa.desde).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} sin guardar. Lo marcado solo está en el dispositivo donde se empezó.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => router.push(`/admin/antifragil/${data.user.id}/entreno/${data.sesion_activa!.entreno_id}/live`)}
+                    className="w-full py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase"
+                    style={{ background: "rgba(255,200,80,0.1)", border: "0.5px solid rgba(255,200,80,0.35)", color: "#ffc850", fontFamily: "var(--font-ui)" }}
+                  >
+                    Continuar esa sesión aquí
+                  </button>
+                </div>
+              )}
+              <IniciarSesion
+                userId={data.user.id}
+                clienteNombre={nombre}
+                getToken={getToken}
+                autoOpen={autoIniciar}
+                ultimaSesion={(() => {
+                  const u = [...data.sesiones].filter((x) => x.completada && x.entreno_id).sort((x, y) => y.fecha.localeCompare(x.fecha))[0];
+                  return u ? { id: u.id, fecha: u.fecha, nombre: u.entrenos_antifragil?.nombre ?? null } : null;
+                })()}
+                programados={data.entrenos.map((e) => ({ id: e.id, nombre: e.nombre, tipo: e.tipo }))}
+              />
+            </>
           )}
           <Link
             href={`/admin/antifragil/${data.user.id}/entreno/nuevo`}
@@ -842,10 +864,17 @@ export default function ClienteDetailPage() {
             )
           )}
         </section>
-        <details className="rounded-2xl py-3" style={GLASS}>
-          <summary className="px-4 py-2 cursor-pointer text-sm" style={{ color: "#2abfbf" }}>Estadísticas y progreso del cliente</summary>
-          <ProgresoSection key={data.user.id} userId={data.user.id} readOnly />
-        </details>
+        {/* Estadísticas (solo series completadas de sesiones guardadas) */}
+        <section>
+          <p className="mb-3 px-1" style={EYEBROW}>Estadísticas</p>
+          <TrainingStats key={data.user.id} endpoint={`/api/admin/antifragil/${data.user.id}/estadisticas`} getToken={getToken} />
+        </section>
+
+        {/* Notas privadas del entrenador */}
+        <section>
+          <p className="mb-3 px-1" style={EYEBROW}>Notas privadas</p>
+          <TrainerNotes userId={data.user.id} getToken={getToken} />
+        </section>
       </div>
     </div>
   );

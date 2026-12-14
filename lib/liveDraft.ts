@@ -50,15 +50,23 @@ export function saveLiveDraft(draft: LiveDraft, nombre: string | null) {
   } catch { /* quota exceeded or private browsing — silently ignore */ }
 }
 
-export function loadLiveDraft(entrenoId: string): LiveDraft | null {
+/**
+ * Si se pasa `userId`, un borrador de OTRO cliente no se devuelve (ni se
+ * borra): nunca se mezclan series entre clientes.
+ */
+export function loadLiveDraft(entrenoId: string, userId?: string): LiveDraft | null {
   try {
     const raw = localStorage.getItem(DRAFT_PREFIX + entrenoId);
     if (!raw) return null;
     const draft: LiveDraft = JSON.parse(raw);
+    if (!draft || typeof draft !== "object" || typeof draft.updatedAt !== "number" || draft.entrenoId !== entrenoId) {
+      return null;
+    }
     if (Date.now() - draft.updatedAt > MAX_AGE_MS) {
       clearLiveDraft(entrenoId);
       return null;
     }
+    if (userId !== undefined && draft.userId !== userId) return null;
     return draft;
   } catch {
     return null;

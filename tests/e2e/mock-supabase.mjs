@@ -12,6 +12,16 @@ export const IDS = {
   nuevo: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
 };
 
+export const FIX = {
+  entA: "ea000000-0000-4000-8000-00000000000a",
+  bfA: "bf000000-0000-4000-8000-00000000000a",
+  efA: "ef000000-0000-4000-8000-00000000000a",
+  catPress: "ca000000-0000-4000-8000-000000000001",
+  sesA1: "5a000000-0000-4000-8000-000000000001",
+  sesA2: "5a000000-0000-4000-8000-000000000002",
+  sesB1: "5b000000-0000-4000-8000-000000000001",
+};
+
 export function createWorld(trainerEmail) {
   const now = new Date().toISOString();
   const users = [
@@ -33,13 +43,38 @@ export function createWorld(trainerEmail) {
     user_profiles: [perfil(IDS.clientA, true), perfil(IDS.clientB, true), perfil(IDS.outsider, false)],
     sesiones: [
       { id: "51515151-5151-4515-8515-515151515151", user_id: IDS.clientA, entreno_id: "e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1", origen: "admin", completada: false, fecha: "2026-12-10", created_at: "2026-12-10T10:00:00Z" },
+      // Históricos ficticios (completados) para estadísticas e histórico en vivo.
+      { id: FIX.sesA1, user_id: IDS.clientA, entreno_id: FIX.entA, origen: "admin", completada: true, fecha: "2026-11-02", duracion_minutos: 60, rpe: 7, created_at: "2026-11-02T10:00:00Z" },
+      { id: FIX.sesA2, user_id: IDS.clientA, entreno_id: FIX.entA, origen: "admin", completada: true, fecha: "2026-11-09", duracion_minutos: 55, rpe: 8, created_at: "2026-11-09T10:00:00Z" },
+      { id: FIX.sesB1, user_id: IDS.clientB, entreno_id: null, origen: "usuario", completada: true, fecha: "2026-11-10", duracion_minutos: 40, rpe: 6, created_at: "2026-11-10T10:00:00Z" },
+    ],
+    entrenos_antifragil: [
+      { id: "e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1", user_id: IDS.clientA, nombre: "Abierto", estado: "programado", created_at: "2026-12-10T09:00:00Z" },
+      { id: FIX.entA, user_id: IDS.clientA, nombre: "Torso", estado: "completado", created_at: "2026-11-01T09:00:00Z" },
+    ],
+    bloques_fuerza: [{ id: FIX.bfA, entreno_id: FIX.entA, orden: 0, nombre: null, nota_admin: null }],
+    ejercicios_fuerza: [{ id: FIX.efA, bloque_id: FIX.bfA, orden: 0, ejercicio_id: FIX.catPress, nombre_ejercicio: "Press banca", series_objetivo: 3, reps_objetivo: 8 }],
+    ejercicios: [{ id: FIX.catPress, nombre: "Press banca", grupo_muscular: "Pecho" }],
+    series_realizadas: [
+      { id: "r1", sesion_id: FIX.sesA1, ejercicio_catalogo_id: FIX.catPress, numero_serie: 1, peso: 60, repeticiones: 8, completada: true },
+      { id: "r2", sesion_id: FIX.sesA2, ejercicio_catalogo_id: FIX.catPress, numero_serie: 1, peso: 65, repeticiones: 6, completada: true },
+      { id: "r3", sesion_id: FIX.sesA2, ejercicio_catalogo_id: FIX.catPress, numero_serie: 2, peso: 70, repeticiones: 2, completada: false },
+      { id: "rb", sesion_id: FIX.sesB1, ejercicio_catalogo_id: FIX.catPress, numero_serie: 1, peso: 120, repeticiones: 3, completada: true },
     ],
   };
   return { users, tokens, tables, links: [], verifyTokens: new Map() };
 }
 
+// CORS abierto: solo para que el navegador local (pruebas visuales) hable con el mock.
+const CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "*",
+  "access-control-allow-methods": "GET,POST,PATCH,PUT,DELETE,OPTIONS,HEAD",
+  "access-control-expose-headers": "content-range",
+};
+
 function send(res, status, body, headers = {}) {
-  res.writeHead(status, { "content-type": "application/json", ...headers });
+  res.writeHead(status, { "content-type": "application/json", ...CORS, ...headers });
   res.end(body === undefined ? "" : JSON.stringify(body));
 }
 
@@ -91,6 +126,10 @@ export function startMock(world, port = 54321) {
     const json = body ? JSON.parse(body) : {};
     const p = url.pathname;
     world.log?.push(`${req.method} ${p}`);
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, CORS);
+      return res.end();
+    }
 
     // ── GoTrue ──
     if (p === "/auth/v1/user" && req.method === "GET") {

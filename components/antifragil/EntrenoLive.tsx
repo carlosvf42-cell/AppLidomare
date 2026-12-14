@@ -9,6 +9,7 @@ import EjercicioSelector from "@/components/EjercicioSelector";
 import { type Block, type CardioBlock, type FuncionalBlock, type FuerzaBlock, fromApiBlocks, makeCardio, makeFuerza, makeFuncional, tipoResumen, toApiBlocks } from "./types";
 import { AddBlockSheet } from "./EntrenoBuilder";
 import { clearLiveDraft, loadLiveDraft, saveLiveDraft, type LiveDraft } from "@/lib/liveDraft";
+import { seedSuggestions, type PrevSerie } from "@/lib/antifragil/prefill";
 
 const GLASS: React.CSSProperties = {
   background: "rgba(255,255,255,0.04)",
@@ -62,12 +63,17 @@ interface Props {
   entrenoId: string;
   nombre: string | null;
   blocks: Block[];
+  /** Sesión completada de la que precargar pesos/reps como sugerencia (sin marcar). */
+  prefillSesionId?: string | null;
 }
 
 type HistorialSerie = { serie: number; peso: number | null; reps: number | null };
-type HistorialEjercicio = { ultima: HistorialSerie[]; record: (HistorialSerie & { fecha: string }) | null };
+type HistorialEjercicio = {
+  ultima: { fecha: string; sesion_id: string; series: HistorialSerie[] } | null;
+  record: { peso: number; reps: number; fecha: string } | null;
+};
 
-export default function EntrenoLive({ userId, token, entrenoId, nombre: nombreProp }: Props) {
+export default function EntrenoLive({ userId, token, entrenoId, nombre: nombreProp, prefillSesionId = null }: Props) {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>("loading");
   const [blocks, setBlocks] = useState<Block[]>([]);
@@ -115,6 +121,8 @@ export default function EntrenoLive({ userId, token, entrenoId, nombre: nombrePr
   const [finalizing, setFinalizing] = useState(false);
   const [restored, setRestored] = useState(false);
   const restoredDuracionRef = useRef<string | null>(null);
+  const [prefillInfo, setPrefillInfo] = useState<{ fecha: string; series: number } | null>(null);
+  const [prefillError, setPrefillError] = useState(false);
 
   function applyLoadedBlocks(loaded: Block[]) {
     setBlocks(loaded);
@@ -326,8 +334,8 @@ export default function EntrenoLive({ userId, token, entrenoId, nombre: nombrePr
         // Si hay un borrador de este entreno (la app se cerró a mitad),
         // restauramos lo marcado y reutilizamos la sesión ya creada.
         // Va DESPUÉS de applyLoadedBlocks: éste sólo rellena claves vacías.
-        const draft = loadLiveDraft(entrenoId);
-        if (draft && draft.userId === userId && draft.sesionId) {
+        const draft = loadLiveDraft(entrenoId, userId);
+        if (draft && draft.sesionId) {
           setSeriesByEjercicio((prev) => ({ ...prev, ...(draft.seriesByEjercicio as Record<string, FuerzaSerie[]>) }));
           setRondasByBlock((prev) => ({ ...prev, ...(draft.rondasByBlock as Record<string, CardioRonda[]>) }));
           setRegistrosByBlock((prev) => ({ ...prev, ...(draft.registrosByBlock as Record<string, Record<string, FuncionalReg>>) }));
@@ -342,6 +350,31 @@ export default function EntrenoLive({ userId, token, entrenoId, nombre: nombrePr
           setPhase(draft.phase);
           return;
         }
+        // "Duplicar sesión anterior": solo sin borrador. Se copian pesos y
+        // reps como sugerencia (completada=false): no cuentan ni se guardan
+        // hasta marcarlas. Si falla, se entrena en blanco.
+        if (prefillSesionId) {
+          try {
+            const pr = await fetch(`/api/admin/antifragil/${userId}/sesiones/${prefillSesionId}`, {
+              headers: { Authorization: `Bearer ${await getToken()}` },
+            });
+            const pj = await pr.json();
+            if (cancelled) return;
+            if (pr.ok && pj?.porEjercicio) {
+              const { seeded, count } = seedSuggestions(loaded, pj.porEjercicio as Record<string, PrevSerie[]>);
+              setSeriesByEjercicio((prev) => {
+                const next = { ...prev };
+                for (const [k, v] of Object.entries(seeded)) if (!next[k]?.length) next[k] = v;
+                return next;
+              });
+              setPrefillInfo({ fecha: String(pj.fecha ?? ""), series: count });
+            } else {
+              setPrefillError(true);
+            }
+          } catch {
+            if (!cancelled) setPrefillError(true);
+          }
+        }
         setPhase("wellness-gate");
       } catch (err: any) {
         if (cancelled) return;
@@ -354,45 +387,28 @@ export default function EntrenoLive({ userId, token, entrenoId, nombre: nombrePr
     };
   }, [userId, token, entrenoId]);
 
-  // Solo series realmente completadas, de sesiones finalizadas de este cliente.
+  // Histórico por ejercicio desde el servidor (autorizado por cliente):
+  // series reales de la última sesión completada y PR histórico.
   useEffect(() => {
     const catalogIds = [...new Set(blocks.filter((b): b is FuerzaBlock => b.kind === "fuerza")
       .flatMap(b => b.ejercicios.map(e => e.ejercicio_id))
-      .filter((id): id is string => !!id && !(id in historico)))];
+      .filter((id): id is string => !!id && !(id in historico)))].slice(0, 100);
     if (!catalogIds.length) return;
     let cancelled = false;
     (async () => {
       setHistoryError(false);
-      type Row = HistorialSerie & { catId: string; sesionKey: string; fecha: string };
-      const rows: Row[] = [];
-      for (let offset = 0; ; offset += 500) {
-        const { data, error } = await supabase.from("series_realizadas")
-          .select("numero_serie, peso, repeticiones, ejercicio_catalogo_id, sesion_id, sesiones!inner(user_id, fecha, completada)")
-          .eq("sesiones.user_id", userId).eq("sesiones.completada", true).eq("completada", true)
-          .in("ejercicio_catalogo_id", catalogIds).order("id").range(offset, offset + 499);
-        if (cancelled) return;
-        if (error) throw error;
-        for (const r of (data ?? []) as any[]) {
-          const ses = Array.isArray(r.sesiones) ? r.sesiones[0] : r.sesiones;
-          if (!r.ejercicio_catalogo_id || !ses?.fecha) continue;
-          rows.push({ catId: r.ejercicio_catalogo_id, sesionKey: r.sesion_id, fecha: ses.fecha,
-            serie: r.numero_serie, peso: r.peso, reps: r.repeticiones });
-        }
-        if ((data?.length ?? 0) < 500) break;
-      }
-      const result: Record<string, HistorialEjercicio> = {};
-      for (const id of catalogIds) {
-        const arr = rows.filter(r => r.catId === id);
-        arr.sort((a,b) => b.fecha.localeCompare(a.fecha) || b.sesionKey.localeCompare(a.sesionKey) || a.serie - b.serie);
-        const latestKey = arr[0]?.sesionKey;
-        const best = arr.filter(r => r.peso != null && r.reps != null && r.reps > 0)
-          .sort((a,b) => (b.peso! - a.peso!) || ((b.reps ?? 0) - (a.reps ?? 0)) || b.fecha.localeCompare(a.fecha))[0];
-        result[id] = { ultima: arr.filter(r => r.sesionKey === latestKey), record: best ?? null };
-      }
-      if (!cancelled) setHistorico(prev => ({ ...prev, ...result }));
+      const qs = new URLSearchParams({ ids: catalogIds.join(",") });
+      if (sesionId) qs.set("excluir", sesionId);
+      const res = await fetch(`/api/admin/antifragil/${userId}/historial-ejercicios?${qs}`, {
+        headers: { Authorization: `Bearer ${await getToken()}` },
+      });
+      const json = await res.json().catch(() => ({}));
+      if (cancelled) return;
+      if (!res.ok || !json?.historial) throw new Error(json?.error ?? `HTTP ${res.status}`);
+      setHistorico(prev => ({ ...prev, ...(json.historial as Record<string, HistorialEjercicio>) }));
     })().catch(() => { if (!cancelled) setHistoryError(true); });
     return () => { cancelled = true; };
-  }, [blocks, userId, supabase, historico, historyRetry]);
+  }, [blocks, userId, sesionId, getToken, historico, historyRetry]);
 
   async function startSession(wellnessId: string | null) {
     setError(null);
@@ -455,6 +471,10 @@ export default function EntrenoLive({ userId, token, entrenoId, nombre: nombrePr
   }, [phase]);
 
   const isLive = (phase === "training" || phase === "finalize") && !!sesionId && startedAt != null;
+  const pendientesSinMarcar = useMemo(
+    () => Object.values(seriesByEjercicio).reduce((n, arr) => n + arr.filter((x) => !x.completada).length, 0),
+    [seriesByEjercicio]
+  );
 
   // Autoguardado del borrador en localStorage en cada cambio.
   const draftRef = useRef<LiveDraft | null>(null);
@@ -780,6 +800,12 @@ export default function EntrenoLive({ userId, token, entrenoId, nombre: nombrePr
           )}
 
           {historyError && <p className="text-xs text-amber-300">No se pudo cargar el histórico. <button type="button" onClick={() => setHistoryRetry(n => n + 1)}>Reintentar</button></p>}
+          {prefillInfo && prefillInfo.series > 0 && (
+            <p className="text-xs" style={{ color: "rgba(255,255,255,0.6)", fontFamily: FONT_TEXT, lineHeight: 1.5 }}>
+              Sugerencia cargada de la sesión del {prefillInfo.fecha ? formatFecha(prefillInfo.fecha) : "día anterior"}: marca cada serie al hacerla. Las no marcadas no se guardan.
+            </p>
+          )}
+          {prefillError && <p className="text-xs text-amber-300">No se pudo cargar la sesión anterior; entrena en blanco.</p>}
           {blocks.map((b, idx) => (
             <BlockTrainer
               key={b.uid}
@@ -907,6 +933,14 @@ export default function EntrenoLive({ userId, token, entrenoId, nombre: nombrePr
             <p style={{ ...EYEBROW, color: "rgba(255,128,128,0.85)" }}>Error al guardar</p>
             <p className="text-xs" style={{ color: "rgba(255,200,200,0.95)", fontFamily: FONT_TEXT, lineHeight: 1.5 }}>
               {error}
+            </p>
+          </div>
+        )}
+
+        {pendientesSinMarcar > 0 && (
+          <div className="rounded-2xl px-4 py-3" style={{ background: "rgba(255,200,80,0.06)", border: "0.5px solid rgba(255,200,80,0.25)" }}>
+            <p className="text-xs" style={{ color: "rgba(255,220,150,0.95)", fontFamily: FONT_TEXT, lineHeight: 1.5 }}>
+              {pendientesSinMarcar === 1 ? "Hay 1 serie sin marcar como hecha" : `Hay ${pendientesSinMarcar} series sin marcar como hechas`}: no se guardarán. Vuelve atrás si quieres marcarlas.
             </p>
           </div>
         )}
@@ -1101,11 +1135,25 @@ function BlockTrainer({
   );
 }
 
-function formatHistorialSerie(s: { serie: number; peso: number | null; reps: number | null }): string {
-  const peso = s.peso != null ? `${s.peso}kg` : "";
-  const reps = s.reps != null ? `×${s.reps}` : "";
-  const partes = [peso, reps].filter(Boolean).join("");
-  return `S${s.serie}${partes ? " " + partes : ""}`;
+function formatHistorialSerie(s: { peso: number | null; reps: number | null }): string {
+  const peso = s.peso != null ? `${s.peso} kg` : "—";
+  return s.reps != null ? `${peso}×${s.reps}` : peso;
+}
+
+function formatFecha(iso: string): string {
+  const [y, m, d] = iso.slice(0, 10).split("-");
+  return y && m && d ? `${d}/${m}/${y.slice(2)}` : iso;
+}
+
+function resumenSeries(series: FuerzaSerie[]): { hechas: number; total: number; volumen: number } {
+  let hechas = 0;
+  let volumen = 0;
+  for (const s of series) {
+    if (!s.completada) continue;
+    hechas += 1;
+    if (s.peso != null && s.peso > 0 && s.repeticiones != null && s.repeticiones > 0) volumen += s.peso * s.repeticiones;
+  }
+  return { hechas, total: series.length, volumen: Math.round(volumen * 10) / 10 };
 }
 
 function FuerzaTrainer({
@@ -1133,6 +1181,8 @@ function FuerzaTrainer({
     <div className="space-y-3">
       {block.ejercicios.map((ej, ejIdx) => {
         const series = ej.id ? seriesByEjercicio[ej.id] ?? [] : [];
+        const hist = ej.ejercicio_id ? historico[ej.ejercicio_id] : undefined;
+        const resumen = resumenSeries(series);
         return (
           <div
             key={ej.uid}
@@ -1149,13 +1199,45 @@ function FuerzaTrainer({
                   Objetivo: {ej.series_objetivo} × {ej.reps_objetivo}
                 </p>
               )}
+              {hist?.ultima && hist.ultima.series.length > 0 && (
+                <p className="mt-1" style={{ fontSize: 11, color: "rgba(255,255,255,0.5)", fontFamily: FONT_TEXT, lineHeight: 1.4 }}>
+                  Última vez ({formatFecha(hist.ultima.fecha)}): {hist.ultima.series.map(formatHistorialSerie).join(" · ")}
+                </p>
+              )}
+              {hist?.record && (
+                <p className="mt-0.5" style={{ fontSize: 11, color: "#2abfbf", fontFamily: FONT_TEXT }}>
+                  PR: {hist.record.peso} kg × {hist.record.reps} · {formatFecha(hist.record.fecha)}
+                </p>
+              )}
+              {hist && !hist.ultima && (
+                <p className="mt-1" style={{ fontSize: 11, color: "rgba(255,255,255,0.35)", fontFamily: FONT_TEXT }}>
+                  Sin registros anteriores
+                </p>
+              )}
+              {series.length > 0 && (
+                <p className="mt-1" style={{ fontSize: 10, letterSpacing: "0.06em", color: "rgba(255,255,255,0.55)", fontFamily: FONT_TEXT }}>
+                  Hechas {resumen.hechas}/{resumen.total} · Volumen {resumen.volumen} kg
+                </p>
+              )}
             </div>
             <div className="space-y-1.5">
               {series.map((s, i) => (
-                <div key={i} className="flex items-center gap-2">
-                  <span className="w-6 text-[10px] tracking-wider shrink-0" style={{ color: "rgba(255,255,255,0.35)", fontFamily: FONT_TEXT }}>
-                    {s.numero_serie}.
-                  </span>
+                <div key={i} className="flex items-center gap-2" style={{ opacity: s.completada ? 1 : 0.6 }}>
+                  <button
+                    type="button"
+                    onClick={() => ej.id && onUpdate(ej.id, i, { completada: !s.completada })}
+                    aria-pressed={s.completada}
+                    aria-label={s.completada ? `Serie ${s.numero_serie} hecha; desmarcar` : `Marcar serie ${s.numero_serie} como hecha`}
+                    className="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center text-[10px]"
+                    style={{
+                      background: s.completada ? "rgba(42,191,191,0.18)" : "rgba(255,255,255,0.03)",
+                      border: s.completada ? "0.5px solid rgba(42,191,191,0.6)" : "0.5px dashed rgba(255,255,255,0.25)",
+                      color: s.completada ? "#2abfbf" : "rgba(255,255,255,0.5)",
+                      fontFamily: FONT_TEXT,
+                    }}
+                  >
+                    {s.completada ? "✓" : s.numero_serie}
+                  </button>
                   <div className="flex-1 grid grid-cols-2 gap-2 min-w-0">
                     <input
                       type="number"
@@ -1205,32 +1287,6 @@ function FuerzaTrainer({
             >
               + Serie
             </button>
-            {ej.ejercicio_id && historico[ej.ejercicio_id]?.ultima.length ? (
-              <div
-                className="flex items-center gap-1.5"
-                style={{
-                  color: "rgba(255,255,255,0.4)",
-                  fontFamily: FONT_TEXT,
-                  fontSize: 11,
-                  paddingTop: 2,
-                }}
-              >
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0 }}>
-                  <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.4"/>
-                  <path d="M12 7v5l3 2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
-                </svg>
-                <span>
-                  Última vez:{" "}
-                  {historico[ej.ejercicio_id].ultima.slice(0, 3).map(formatHistorialSerie).join(" · ")}
-                  {historico[ej.ejercicio_id].ultima.length > 3 ? " …" : ""}
-                </span>
-              </div>
-            ) : null}
-            {ej.ejercicio_id && historico[ej.ejercicio_id]?.record && (
-              <div style={{ color: "#2abfbf", fontFamily: FONT_TEXT, fontSize: 12, paddingTop: 4 }}>
-                Récord: {formatHistorialSerie(historico[ej.ejercicio_id].record!)} · {historico[ej.ejercicio_id].record!.fecha}
-              </div>
-            )}
           </div>
         );
       })}

@@ -1,4 +1,5 @@
 import ProgresoSection from "@/components/ProgresoSection";
+import MisEstadisticas from "@/components/MisEstadisticas";
 
 export const metadata = { title: "Progreso · Lidomare" };
 
@@ -12,6 +13,9 @@ export default function ProgresoPage() {
         <h1 style={{ fontFamily: "var(--font-serif)", fontSize: "1.75rem", fontWeight: 400, lineHeight: 1.1, color: "rgba(255,255,255,0.95)" }}>
           Progreso
         </h1>
+      </div>
+      <div className="px-4 pt-4 pb-6">
+        <MisEstadisticas />
       </div>
       <ProgresoSection />
     </div>

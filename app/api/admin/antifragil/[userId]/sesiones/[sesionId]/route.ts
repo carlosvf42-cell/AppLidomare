@@ -4,6 +4,33 @@ import { buildSessionRows, PayloadError, type AllowedIds } from "@/lib/antifragi
 import { loadEntrenoIds } from "@/lib/antifragil/entrenoIds";
 
 /**
+ * Series completadas de una sesión GUARDADA de este cliente, por ejercicio
+ * de catálogo. Se usa para precargar "Duplicar sesión anterior".
+ */
+export async function GET(request: NextRequest, ctx: { params: Promise<{ userId: string; sesionId: string }> }) {
+  const { userId, sesionId } = await ctx.params;
+  const auth = await requireTrainerForClient(request, userId);
+  if (!auth.ok) return auth.response;
+  if (!isUuid(sesionId)) return NextResponse.json({ error: "Sesión no encontrada" }, { status: 404 });
+  const db = auth.value.db;
+  const { data: ses } = await db.from("sesiones").select("id, user_id, fecha, completada").eq("id", sesionId).maybeSingle();
+  if (!ses || ses.user_id !== userId || !ses.completada) return NextResponse.json({ error: "Sesión no encontrada" }, { status: 404 });
+  const { data, error } = await db
+    .from("series_realizadas")
+    .select("ejercicio_catalogo_id, numero_serie, peso, repeticiones, completada")
+    .eq("sesion_id", sesionId)
+    .eq("completada", true);
+  if (error) return NextResponse.json({ error: "No se pudieron leer las series" }, { status: 500 });
+  const porEjercicio: Record<string, Array<{ numero_serie: number; peso: number | null; repeticiones: number | null }>> = {};
+  for (const r of (data ?? []) as Array<{ ejercicio_catalogo_id: string | null; numero_serie: number; peso: number | null; repeticiones: number | null }>) {
+    if (!r.ejercicio_catalogo_id) continue;
+    (porEjercicio[r.ejercicio_catalogo_id] ??= []).push({ numero_serie: r.numero_serie, peso: r.peso, repeticiones: r.repeticiones });
+  }
+  for (const k of Object.keys(porEjercicio)) porEjercicio[k].sort((a, b) => a.numero_serie - b.numero_serie);
+  return NextResponse.json({ fecha: ses.fecha, porEjercicio });
+}
+
+/**
  * Guarda (finaliza) una sesión en vivo. Repetible: si un intento anterior
  * falló a medias (red), se borra lo insertado y se reinserta; la sesión se
  * marca completada AL FINAL. Una sesión ya completada no se toca.

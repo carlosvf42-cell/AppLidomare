@@ -122,6 +122,22 @@ describe("guardado de sesión en vivo", () => {
     expect((await again.json()).already).toBe(true);
     expect(world.table("series_realizadas")).toHaveLength(1);
   });
+  it("red cortada a mitad del guardado: la sesión sigue abierta y el reintento guarda una sola vez", async () => {
+    const body = { series_fuerza: [{ ejercicio_fuerza_id: EF, numero_serie: 1, peso: 60, repeticiones: 8, completada: true }] };
+    world.failNext["series_realizadas"] = { message: "fetch failed" };
+    const first = await save(body);
+    expect(first.status).toBeGreaterThanOrEqual(500);
+    expect(world.table("sesiones")[0].completada).toBe(false);
+    expect((await save(body)).status).toBe(200);
+    expect(world.table("series_realizadas")).toHaveLength(1);
+    expect(world.table("sesiones")[0].completada).toBe(true);
+  });
+  it("detalle del cliente informa de la sesión abierta en servidor (otro dispositivo)", async () => {
+    const r = await call(cliente.GET, req("/x", { token: TOKENS.trainer }), params({ userId: IDS.clientA }));
+    expect((await r.json()).sesion_activa).toMatchObject({ sesion_id: S1, entreno_id: E1 });
+    const b = await call(cliente.GET, req("/x", { token: TOKENS.trainer }), params({ userId: IDS.clientB }));
+    expect((await b.json()).sesion_activa).toBeNull();
+  });
   it("valores imposibles → 400", async () => {
     expect((await save({ series_fuerza: [{ ejercicio_fuerza_id: EF, numero_serie: 1, peso: -5, repeticiones: 3, completada: true }] })).status).toBe(400);
   });

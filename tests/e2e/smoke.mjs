@@ -5,7 +5,7 @@
 // el envío de correo falla en local a propósito (nunca se manda nada).
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { createWorld, startMock, IDS } from "./mock-supabase.mjs";
+import { createWorld, startMock, IDS, FIX } from "./mock-supabase.mjs";
 
 const PORT = 3100;
 const BASE = `http://localhost:${PORT}`;
@@ -166,6 +166,57 @@ try {
     eq(a.status, 200);
     eq(b.status, 200);
     eq((await a.json()).message, (await b.json()).message, "mismo mensaje");
+  });
+  await check("estadísticas: entrenador ve solo al cliente pedido; series no completadas fuera", async () => {
+    const r = await get(`/api/admin/antifragil/${IDS.clientA}/estadisticas?ejercicio=${FIX.catPress}`, { token: "tok-trainer" });
+    eq(r.status, 200);
+    const j = await r.json();
+    eq(JSON.stringify(j.totales), JSON.stringify({ sesiones: 2, series: 2, volumen: 870 }));
+    eq(j.prs[0].mejor_peso.peso, 65, "PR");
+    eq(j.prs[0].rm_estimado.estimado, true, "1RM marcado como estimación");
+    eq(j.evolucion.length, 2, "evolución");
+  });
+  await check("estadísticas: anónimo 401; cliente en ruta de entrenador 403; /api/me ignora user_id ajeno", async () => {
+    eq((await get("/api/me/estadisticas")).status, 401);
+    eq((await get(`/api/admin/antifragil/${IDS.clientB}/estadisticas`, { token: "tok-a" })).status, 403);
+    const me = await (await get(`/api/me/estadisticas?user_id=${IDS.clientB}`, { token: "tok-a" })).json();
+    eq(me.totales.sesiones, 2, "solo las de A");
+    eq(me.prs[0].mejor_peso.peso, 65, "nunca los 120 de B");
+  });
+  await check("sesión en vivo: última sesión real y PR histórico por ejercicio", async () => {
+    const r = await get(`/api/admin/antifragil/${IDS.clientA}/historial-ejercicios?ids=${FIX.catPress}`, { token: "tok-trainer" });
+    eq(r.status, 200);
+    const h = (await r.json()).historial[FIX.catPress];
+    eq(h.ultima.fecha, "2026-11-09");
+    eq(JSON.stringify(h.ultima.series), JSON.stringify([{ serie: 1, peso: 65, reps: 6 }]));
+    eq(JSON.stringify(h.record), JSON.stringify({ peso: 65, reps: 6, fecha: "2026-11-09" }));
+  });
+  await check("duplicar sesión anterior: entreno nuevo sin series copiadas + precarga", async () => {
+    const before = world.tables.series_realizadas.length;
+    const r = await post(`/api/admin/antifragil/${IDS.clientA}/sesiones/${FIX.sesA2}/repetir`, {}, "tok-trainer");
+    eq(r.status, 200);
+    const j = await r.json();
+    eq(j.prefill_sesion_id, FIX.sesA2);
+    eq(world.tables.series_realizadas.length, before, "no se duplican series");
+    eq(world.tables.ejercicios_fuerza.filter((e) => e.ejercicio_id === FIX.catPress).length, 2, "estructura copiada");
+    const pre = await (await get(`/api/admin/antifragil/${IDS.clientA}/sesiones/${FIX.sesA2}`, { token: "tok-trainer" })).json();
+    eq(JSON.stringify(pre.porEjercicio[FIX.catPress]), JSON.stringify([{ numero_serie: 1, peso: 65, repeticiones: 6 }]));
+    eq((await post(`/api/admin/antifragil/${IDS.clientB}/sesiones/${FIX.sesA2}/repetir`, {}, "tok-trainer")).status, 404, "sesión de otro cliente");
+    eq((await get(`/admin/antifragil/${IDS.clientA}/entreno/${j.entreno_id}/live?prefill=${FIX.sesA2}`, { cookie: "tok-trainer" })).status, 200, "página en vivo");
+  });
+  await check("ficha del cliente (inicio en dos pasos) carga; sesión abierta informada", async () => {
+    eq((await get(`/admin/antifragil/${IDS.clientA}?iniciar=1`, { cookie: "tok-trainer" })).status, 200);
+    const d = await (await get(`/api/admin/antifragil/${IDS.clientA}`, { token: "tok-trainer" })).json();
+    eq(d.sesion_activa?.sesion_id, "51515151-5151-4515-8515-515151515151");
+  });
+  await check("notas privadas: entrenador crea/lee; cliente no accede", async () => {
+    const r = await post(`/api/admin/antifragil/${IDS.clientA}/notas`, { texto: "Nota ficticia de prueba" }, "tok-trainer");
+    eq(r.status, 200);
+    const list = await (await get(`/api/admin/antifragil/${IDS.clientA}/notas`, { token: "tok-trainer" })).json();
+    eq(list.notas.length, 1);
+    eq((await get(`/api/admin/antifragil/${IDS.clientA}/notas`, { token: "tok-a" })).status, 403);
+    const otro = await (await get(`/api/admin/antifragil/${IDS.clientB}/notas`, { token: "tok-trainer" })).json();
+    eq(otro.notas.length, 0, "las notas de A no aparecen en B");
   });
   await check("no se invoca ninguna función de IA", async () => {
     eq(world.functionCalls ?? 0, 0);
