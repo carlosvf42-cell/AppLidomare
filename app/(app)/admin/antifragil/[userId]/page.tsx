@@ -597,7 +597,7 @@ export default function ClienteDetailPage() {
                 Sin entrenos programados
               </p>
               <p style={{ fontSize: 11, color: "rgba(255,255,255,0.25)", fontFamily: "var(--font-ui)", marginTop: 6, letterSpacing: "0.02em" }}>
-                Programa el próximo entreno desde "Entrenar ahora"
+                Programa el próximo entreno desde «Entrenar ahora»
               </p>
             </div>
           ) : (

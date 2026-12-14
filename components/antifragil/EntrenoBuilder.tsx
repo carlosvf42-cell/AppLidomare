@@ -228,7 +228,7 @@ export default function EntrenoBuilder({ userId, entrenoId, initialNombre, initi
               Sin bloques todavía
             </p>
             <p style={{ fontSize: 11, color: "rgba(255,255,255,0.25)", fontFamily: FONT_TEXT, marginTop: 6 }}>
-              Pulsa "Añadir bloque" para empezar
+              Pulsa «Añadir bloque» para empezar
             </p>
           </div>
         ) : (

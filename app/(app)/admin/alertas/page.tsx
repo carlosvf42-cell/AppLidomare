@@ -308,7 +308,7 @@ export default function AlertasPage() {
             </p>
             {tab === "pendientes" && (
               <p style={{ fontSize: 11, color: "rgba(255,255,255,0.25)", fontFamily: "var(--font-ui)", marginTop: 8 }}>
-                Pulsa "Analizar todos" para generar nuevos análisis con la IA.
+                Pulsa «Analizar todos» para generar nuevos análisis con la IA.
               </p>
             )}
           </div>
