@@ -1,12 +1,13 @@
 /**
  * "Duplicar sesión anterior": convierte las series guardadas de una sesión
- * (por ejercicio de catálogo) en SUGERENCIAS para la nueva sesión en vivo.
- * Todas salen con completada=false: no cuentan ni se guardan hasta que el
- * entrenador las marca. No toca ejercicios que ya tengan series.
+ * (por ejercicio de catálogo) en filas de la nueva sesión en vivo.
+ * Como en la pantalla en vivo original (sin selector de serie hecha), cada
+ * fila visible cuenta como hecha: el entrenador ajusta pesos/reps y borra
+ * con ✕ las series que no se hagan. No toca ejercicios que ya tengan series.
  */
 
 export type PrevSerie = { numero_serie: number; peso: number | null; repeticiones: number | null };
-export type SuggestedSerie = { numero_serie: number; peso: number | null; repeticiones: number | null; completada: false };
+export type SuggestedSerie = { numero_serie: number; peso: number | null; repeticiones: number | null; completada: true };
 type BlockLike = { kind: string; ejercicios?: Array<{ id?: string | null; ejercicio_id?: string | null }> };
 
 export function seedSuggestions(
@@ -28,7 +29,7 @@ export function seedSuggestions(
       usados.add(ej.ejercicio_id);
       seeded[ej.id] = [...src]
         .sort((a, c) => a.numero_serie - c.numero_serie)
-        .map((r, i) => ({ numero_serie: i + 1, peso: r.peso ?? null, repeticiones: r.repeticiones ?? null, completada: false as const }));
+        .map((r, i) => ({ numero_serie: i + 1, peso: r.peso ?? null, repeticiones: r.repeticiones ?? null, completada: true as const }));
       count += src.length;
     }
   }

@@ -9,7 +9,8 @@ import TrainingStats from "@/components/antifragil/TrainingStats";
 import TrainerNotes from "@/components/antifragil/TrainerNotes";
 
 import { isAdmin } from "@/lib/admin";
-import { clearLiveDraft, loadLiveActive, loadLiveDraft, type LiveActive } from "@/lib/liveDraft";
+import { loadLiveActive, loadLiveDraft, type LiveActive } from "@/lib/liveDraft";
+import { CONFIRMAR_DESCARTE, descartarEntreno, urlLive } from "@/lib/antifragil/inicioRapido";
 
 type ClienteData = {
   user: {
@@ -227,7 +228,6 @@ export default function ClienteDetailPage() {
   const pathname = usePathname();
   const rawParams = useParams();
   const searchParams = useSearchParams();
-  const autoIniciar = searchParams.get("iniciar") === "1";
   const getToken = useCallback(async () => {
     const { data } = await getSupabase().auth.getSession();
     return data.session?.access_token ?? null;
@@ -246,7 +246,8 @@ export default function ClienteDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [duplicandoId, setDuplicandoId] = useState<string | null>(null);
   const [borrandoId, setBorrandoId] = useState<string | null>(null);
-  const [iniciandoVacio, setIniciandoVacio] = useState(false);
+  const [descartando, setDescartando] = useState(false);
+  const [descarteError, setDescarteError] = useState<string | null>(null);
   // El apartado vive en la URL (?tab=): al volver de una sesión se queda donde estaba.
   const tabUrl = searchParams.get("tab");
   const [tab, setTabState] = useState<Tab>(esTab(tabUrl) ? tabUrl : "entrenos");
@@ -277,34 +278,28 @@ export default function ClienteDetailPage() {
     setLiveActive(a && draft && data?.sesion_activa?.sesion_id === draft.sesionId && data.sesion_activa.entreno_id === a.entrenoId ? a : null);
   }, [userId, data]);
 
-  function descartarYEmpezar() {
-    if (!liveActive) return;
-    if (!confirm("¿Descartar el entreno en curso? Se perderá lo que marcaste sin guardar.")) return;
-    clearLiveDraft(liveActive.entrenoId);
-    setLiveActive(null);
-    iniciarEntrenoVacio();
-  }
-
-  async function iniciarEntrenoVacio() {
-    if (!token || !userId) return;
-    setIniciandoVacio(true);
-    setError(null);
+  // Entreno sin terminar: Reanudar y Descartar son independientes.
+  // Descartar NO inicia otro: elimina la sesión pendiente (servidor) y su
+  // borrador (este dispositivo) y la ficha vuelve al estado normal.
+  async function descartarPendiente() {
+    const p = data?.sesion_activa;
+    if (!p || !token || !userId || descartando) return;
+    if (!confirm(CONFIRMAR_DESCARTE)) return;
+    setDescartando(true);
+    setDescarteError(null);
     try {
-      const res = await fetch(`/api/admin/antifragil/${userId}/entrenos`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ nombre: null, estado: "programado", bloques: [] }),
-      });
-      const j = await res.json();
-      if (!res.ok) {
-        setError(j.error ?? `No se pudo iniciar el entreno (HTTP ${res.status})`);
-        setIniciandoVacio(false);
-        return;
-      }
-      router.push(`/admin/antifragil/${userId}/entreno/${j.id}/live`);
+      await descartarEntreno(userId, { sesionId: p.sesion_id, entrenoId: p.entreno_id }, token);
+      setLiveActive(null);
+      setData((d) => (d ? { ...d, sesion_activa: null } : d));
+      // Refresca contadores y programados (el entreno vacío pudo eliminarse).
+      fetch(`/api/admin/antifragil/${userId}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" })
+        .then((r) => r.json())
+        .then((refreshed) => { if (!refreshed.error) setData(refreshed as ClienteData); })
+        .catch(() => {});
     } catch (err: any) {
-      setError(err?.message ?? "Error de red al iniciar el entreno");
-      setIniciandoVacio(false);
+      setDescarteError(err?.message ?? "No se pudo descartar el entrenamiento");
+    } finally {
+      setDescartando(false);
     }
   }
 
@@ -532,12 +527,25 @@ export default function ClienteDetailPage() {
         </div>
         {/* CTA: Entrenar ahora — crea entreno vacío y entra DIRECTAMENTE en modo en vivo */}
         <div className="space-y-2">
-          {liveActive ? (
-            <>
+          {data.sesion_activa ? (
+            <div
+              className="rounded-2xl px-4 py-4 space-y-3"
+              role="group"
+              aria-label="Entrenamiento sin terminar"
+              style={{ background: "rgba(42,191,191,0.05)", border: "0.5px solid rgba(42,191,191,0.35)" }}
+            >
+              <div>
+                <p style={EYEBROW}>Entrenamiento sin terminar</p>
+                <p className="mt-1 text-xs" style={{ color: "rgba(255,255,255,0.6)", fontFamily: "var(--font-ui)", lineHeight: 1.5 }}>
+                  Iniciado el {new Date(data.sesion_activa.desde).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.{" "}
+                  {liveActive ? "Lo marcado está guardado en este dispositivo." : "Lo marcado solo está en el dispositivo donde se empezó."}
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => router.push(`/admin/antifragil/${liveActive.userId}/entreno/${liveActive.entrenoId}/live`)}
-                className="w-full py-4 rounded-2xl text-sm font-semibold tracking-widest uppercase transition-all active:scale-[0.98] text-center"
+                onClick={() => router.push(urlLive(data.user.id, data.sesion_activa!.entreno_id))}
+                disabled={descartando}
+                className="w-full py-4 rounded-2xl text-sm font-semibold tracking-widest uppercase transition-all active:scale-[0.98] text-center disabled:opacity-60"
                 style={{
                   background: "#2abfbf",
                   color: "#000",
@@ -546,12 +554,12 @@ export default function ClienteDetailPage() {
                   border: "none",
                 }}
               >
-                Reanudar entreno en curso
+                Reanudar entrenamiento
               </button>
               <button
                 type="button"
-                onClick={descartarYEmpezar}
-                disabled={iniciandoVacio}
+                onClick={descartarPendiente}
+                disabled={descartando}
                 className="block w-full py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase transition-all text-center disabled:opacity-60"
                 style={{
                   background: "rgba(255,128,128,0.06)",
@@ -560,38 +568,20 @@ export default function ClienteDetailPage() {
                   fontFamily: "var(--font-ui)",
                 }}
               >
-                {iniciandoVacio ? "Iniciando…" : "Descartar y empezar uno nuevo"}
+                {descartando ? "Descartando…" : "Descartar entrenamiento"}
               </button>
-            </>
+              {descarteError && <p className="text-xs" style={{ color: "#ff8080", fontFamily: "var(--font-ui)" }}>{descarteError}</p>}
+            </div>
           ) : (
-            <>
-              {data.sesion_activa && (
-                <div className="rounded-2xl px-4 py-3 space-y-2" style={{ background: "rgba(255,200,80,0.06)", border: "0.5px solid rgba(255,200,80,0.25)" }}>
-                  <p className="text-xs" style={{ color: "rgba(255,220,150,0.95)", fontFamily: "var(--font-ui)", lineHeight: 1.5 }}>
-                    Hay una sesión iniciada el {new Date(data.sesion_activa.desde).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} sin guardar. Lo marcado solo está en el dispositivo donde se empezó.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => router.push(`/admin/antifragil/${data.user.id}/entreno/${data.sesion_activa!.entreno_id}/live`)}
-                    className="w-full py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase"
-                    style={{ background: "rgba(255,200,80,0.1)", border: "0.5px solid rgba(255,200,80,0.35)", color: "#ffc850", fontFamily: "var(--font-ui)" }}
-                  >
-                    Continuar esa sesión aquí
-                  </button>
-                </div>
-              )}
-              <IniciarSesion
-                userId={data.user.id}
-                clienteNombre={nombre}
-                getToken={getToken}
-                autoOpen={autoIniciar}
-                ultimaSesion={(() => {
-                  const u = [...data.sesiones].filter((x) => x.completada && x.entreno_id).sort((x, y) => y.fecha.localeCompare(x.fecha))[0];
-                  return u ? { id: u.id, fecha: u.fecha, nombre: u.entrenos_antifragil?.nombre ?? null } : null;
-                })()}
-                programados={data.entrenos.map((e) => ({ id: e.id, nombre: e.nombre, tipo: e.tipo }))}
-              />
-            </>
+            <IniciarSesion
+              userId={data.user.id}
+              getToken={getToken}
+              ultimaSesion={(() => {
+                const u = [...data.sesiones].filter((x) => x.completada && x.entreno_id).sort((x, y) => y.fecha.localeCompare(x.fecha))[0];
+                return u ? { id: u.id, fecha: u.fecha, nombre: u.entrenos_antifragil?.nombre ?? null } : null;
+              })()}
+              programados={data.entrenos.map((e) => ({ id: e.id, nombre: e.nombre, tipo: e.tipo }))}
+            />
           )}
           <Link
             href={`/admin/antifragil/${data.user.id}/entreno/nuevo`}

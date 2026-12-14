@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearLiveDraft, loadLiveActive, loadLiveDraft, saveLiveDraft, type LiveDraft } from "@/lib/liveDraft";
+import { clearLiveDraft, discardLiveDraft, isLiveDiscarded, loadLiveActive, loadLiveDraft, saveLiveDraft, type LiveDraft } from "@/lib/liveDraft";
 import { seedSuggestions } from "@/lib/antifragil/prefill";
 
 class MemoryStorage {
@@ -28,6 +28,35 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+describe("descartar un entreno sin terminar (local)", () => {
+  it("borra el borrador y la sesión deja de anunciarse como activa", () => {
+    saveLiveDraft(draft(), "Torso");
+    discardLiveDraft("ent-1", "ses-1");
+    expect(loadLiveDraft("ent-1", A)).toBeNull();
+    expect(loadLiveActive()).toBeNull();
+    expect(isLiveDiscarded("ses-1")).toBe(true);
+  });
+  it("una pestaña que siga abierta no puede resucitarla al autoguardar", () => {
+    discardLiveDraft("ent-1", "ses-1");
+    saveLiveDraft(draft({ updatedAt: Date.now() + 1000 }), "Torso");
+    expect(loadLiveDraft("ent-1", A)).toBeNull();
+    expect(loadLiveActive()).toBeNull();
+  });
+  it("no afecta a otras sesiones ni a otros entrenos", () => {
+    saveLiveDraft(draft({ entrenoId: "ent-2", sesionId: "ses-2" }), null);
+    discardLiveDraft("ent-1", "ses-1");
+    expect(loadLiveDraft("ent-2", A)?.sesionId).toBe("ses-2");
+    saveLiveDraft(draft({ sesionId: "ses-3" }), null);
+    expect(loadLiveDraft("ent-1", A)?.sesionId).toBe("ses-3");
+  });
+  it("un borrador antiguo de la sesión descartada ya guardado en el dispositivo tampoco se restaura", () => {
+    saveLiveDraft(draft(), null);
+    // Otra pestaña marca el descarte sin pasar por clearLiveDraft de esta.
+    localStorage.setItem("lidomare-live-descartadas", JSON.stringify({ "ses-1": Date.now() }));
+    expect(loadLiveDraft("ent-1", A)).toBeNull();
+  });
 });
 
 describe("borrador de la sesión en vivo (autoguardado)", () => {
@@ -86,13 +115,13 @@ describe("duplicar sesión anterior (sugerencias)", () => {
       { numero_serie: 1, peso: 60, repeticiones: 8 },
     ],
   };
-  it("precarga pesos/reps como NO completadas, en orden, sin inventar ejercicios", () => {
+  it("precarga pesos/reps como filas hechas (sin selector, como antes de 2.0), en orden, sin inventar ejercicios", () => {
     const { seeded, count } = seedSuggestions(blocks, prev);
     expect(count).toBe(2);
     expect(Object.keys(seeded)).toEqual(["ef-press"]);
     expect(seeded["ef-press"]).toEqual([
-      { numero_serie: 1, peso: 60, repeticiones: 8, completada: false },
-      { numero_serie: 2, peso: 62.5, repeticiones: 6, completada: false },
+      { numero_serie: 1, peso: 60, repeticiones: 8, completada: true },
+      { numero_serie: 2, peso: 62.5, repeticiones: 6, completada: true },
     ]);
   });
   it("no pisa ejercicios que ya tienen series (p. ej. un borrador restaurado)", () => {
