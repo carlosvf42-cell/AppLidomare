@@ -68,7 +68,19 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: strin
   );
 }
 
-function Seccion({ titulo, children }: { titulo: string; children: React.ReactNode }) {
+function Seccion({ titulo, children, collapsible = false }: { titulo: string; children: React.ReactNode; collapsible?: boolean }) {
+  if (collapsible)
+    return (
+      <details className="group rounded-2xl px-4 py-3" style={CARD}>
+        <summary className="cursor-pointer list-none flex items-center justify-between gap-3 py-0.5 [&::-webkit-details-marker]:hidden">
+          <span style={EYEBROW}>{titulo}</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden className="shrink-0 transition-transform duration-300 group-open:rotate-180">
+            <path d="M6 9l6 6 6-6" stroke="rgba(255,255,255,0.4)" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </summary>
+        <div className="pt-3">{children}</div>
+      </details>
+    );
   return (
     <section className="space-y-2">
       <p className="px-1" style={EYEBROW}>{titulo}</p>
@@ -151,8 +163,8 @@ function EvolucionChart({ puntos }: { puntos: LoadPoint[] }) {
   );
 }
 
-export default function TrainingStats({ endpoint, getToken }: { endpoint: string; getToken: () => Promise<string | null> }) {
-  const [rango, setRango] = useState<Rango>("3m");
+export default function TrainingStats({ endpoint, getToken, compact = false }: { endpoint: string; getToken: () => Promise<string | null>; compact?: boolean }) {
+  const [rango, setRango] = useState<Rango>(compact ? "todo" : "3m");
   const [data, setData] = useState<TrainingSummary | null>(null);
   const [estado, setEstado] = useState<"cargando" | "ok" | "error">("cargando");
   const [reintento, setReintento] = useState(0);
@@ -196,6 +208,7 @@ export default function TrainingStats({ endpoint, getToken }: { endpoint: string
     if (ejercicio && data.prs.some((p) => p.ejercicio_id === ejercicio)) return ejercicio;
     return [...data.prs].sort((a, b) => b.series_totales - a.series_totales)[0].ejercicio_id;
   }, [data, ejercicio]);
+  const prActivo = data?.prs.find(p => p.ejercicio_id === ejercicioActivo);
 
   useEffect(() => {
     if (!ejercicioActivo) return;
@@ -226,6 +239,61 @@ export default function TrainingStats({ endpoint, getToken }: { endpoint: string
     const dias = Math.max(7, (Date.parse(last) - Date.parse(first)) / 86400000 + 1);
     return data.totales.sesiones / (dias / 7);
   }, [data]);
+
+  // Ejercicio elegido: récord, 1RM estimado, última vez y evolución.
+  // En la ficha del entrenador (compact) va arriba, tras las métricas.
+  const seccionEjercicio = (data: TrainingSummary) => (
+    <Seccion titulo={compact ? "Récord y evolución por ejercicio" : "Evolución de carga"}>
+              {data.prs.length === 0 ? (
+                <SinDatos />
+              ) : (
+                <div className="space-y-2">
+                  <label className="sr-only" htmlFor="stats-ejercicio">Ejercicio</label>
+                  <select
+                    id="stats-ejercicio"
+                    value={ejercicioActivo}
+                    onChange={(e) => setEjercicio(e.target.value)}
+                    className="w-full bg-[#111] border border-[#1e1e1e] rounded-lg px-3 py-2 text-[#f0f0f0] text-xs outline-none focus:border-[#2abfbf]"
+                  >
+                    {data.prs.map((p) => <option key={p.ejercicio_id} value={p.ejercicio_id}>{p.nombre}</option>)}
+                  </select>
+                  {compact && prActivo && <div className="grid grid-cols-2 gap-2 py-2">
+                    <Tile label={rango === "todo" ? "Récord histórico" : "Mejor serie del periodo"} value={prActivo.mejor_peso ? `${num(prActivo.mejor_peso.peso)} kg × ${prActivo.mejor_peso.reps}` : "—"} sub={prActivo.mejor_peso ? fecha(prActivo.mejor_peso.fecha) : "Sin carga registrada"} />
+                    <Tile label="1RM estimado" value={prActivo.rm_estimado ? `~${num(prActivo.rm_estimado.valor)} kg` : "—"} sub="Epley · no medido" />
+                    <Tile label="Series del ejercicio" value={num(prActivo.series_totales)} />
+                    <Tile label="Última vez" value={fecha(prActivo.ultima_fecha)} />
+                  </div>}
+                  <p style={{ fontSize: 10, color: MUTED, fontFamily: FONT }}>Carga máxima por sesión (kg)</p>
+                  {evolucion == null ? (
+                    <div className="flex justify-center py-6"><div className="w-4 h-4 border border-[#2abfbf] border-t-transparent rounded-full animate-spin" /></div>
+                  ) : (
+                    <>
+                      <EvolucionChart puntos={evolucion} />
+                      <button type="button" onClick={() => setVerTabla((v) => !v)} className="text-[10px] tracking-widest uppercase" style={{ color: ACCENT, fontFamily: FONT }}>
+                        {verTabla ? "Ocultar tabla" : "Ver como tabla"}
+                      </button>
+                      {verTabla && (
+                        <table className="w-full" style={{ fontFamily: FONT, borderCollapse: "collapse" }}>
+                          <thead><tr><th style={TH}>Fecha</th><th style={TH}>Top</th><th style={TH}>Series</th><th style={TH}>Volumen</th><th style={TH}>1RM est.</th></tr></thead>
+                          <tbody>
+                            {evolucion.map((p) => (
+                              <tr key={p.sesion_id}>
+                                <td style={TD}>{fecha(p.fecha)}</td>
+                                <td style={TD}>{p.top_peso != null ? `${num(p.top_peso)}×${p.top_reps}` : "—"}</td>
+                                <td style={TD}>{p.series}</td>
+                                <td style={TD}>{num(p.volumen)}</td>
+                                <td style={{ ...TD, color: MUTED }}>{p.rm_estimado != null ? `~${num(p.rm_estimado)}` : "—"}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </Seccion>
+  );
 
   return (
     <div className="space-y-5">
@@ -268,7 +336,9 @@ export default function TrainingStats({ endpoint, getToken }: { endpoint: string
             <Tile label="Peso corporal" value={data.peso_corporal != null ? `${num(data.peso_corporal)} kg` : "—"} sub={data.peso_corporal != null ? "último dato del perfil" : "sin dato"} />
           </div>
 
-          <Seccion titulo="Últimos 28 días vs. 28 anteriores">
+          {compact && seccionEjercicio(data)}
+
+          <Seccion titulo="Últimos 28 días vs. 28 anteriores" collapsible={compact}>
             {data.comparativa.actual.sesiones === 0 && data.comparativa.anterior.sesiones === 0 ? (
               <SinDatos />
             ) : (
@@ -285,7 +355,7 @@ export default function TrainingStats({ endpoint, getToken }: { endpoint: string
             )}
           </Seccion>
 
-          <Seccion titulo="Récords por ejercicio">
+          {!compact && <Seccion titulo="Récords por ejercicio">
             {data.prs.length === 0 ? (
               <SinDatos />
             ) : (
@@ -316,54 +386,11 @@ export default function TrainingStats({ endpoint, getToken }: { endpoint: string
                 </p>
               </>
             )}
-          </Seccion>
+          </Seccion>}
 
-          <Seccion titulo="Evolución de carga">
-            {data.prs.length === 0 ? (
-              <SinDatos />
-            ) : (
-              <div className="space-y-2">
-                <label className="sr-only" htmlFor="stats-ejercicio">Ejercicio</label>
-                <select
-                  id="stats-ejercicio"
-                  value={ejercicioActivo}
-                  onChange={(e) => setEjercicio(e.target.value)}
-                  className="w-full bg-[#111] border border-[#1e1e1e] rounded-lg px-3 py-2 text-[#f0f0f0] text-xs outline-none focus:border-[#2abfbf]"
-                >
-                  {data.prs.map((p) => <option key={p.ejercicio_id} value={p.ejercicio_id}>{p.nombre}</option>)}
-                </select>
-                <p style={{ fontSize: 10, color: MUTED, fontFamily: FONT }}>Carga máxima por sesión (kg)</p>
-                {evolucion == null ? (
-                  <div className="flex justify-center py-6"><div className="w-4 h-4 border border-[#2abfbf] border-t-transparent rounded-full animate-spin" /></div>
-                ) : (
-                  <>
-                    <EvolucionChart puntos={evolucion} />
-                    <button type="button" onClick={() => setVerTabla((v) => !v)} className="text-[10px] tracking-widest uppercase" style={{ color: ACCENT, fontFamily: FONT }}>
-                      {verTabla ? "Ocultar tabla" : "Ver como tabla"}
-                    </button>
-                    {verTabla && (
-                      <table className="w-full" style={{ fontFamily: FONT, borderCollapse: "collapse" }}>
-                        <thead><tr><th style={TH}>Fecha</th><th style={TH}>Top</th><th style={TH}>Series</th><th style={TH}>Volumen</th><th style={TH}>1RM est.</th></tr></thead>
-                        <tbody>
-                          {evolucion.map((p) => (
-                            <tr key={p.sesion_id}>
-                              <td style={TD}>{fecha(p.fecha)}</td>
-                              <td style={TD}>{p.top_peso != null ? `${num(p.top_peso)}×${p.top_reps}` : "—"}</td>
-                              <td style={TD}>{p.series}</td>
-                              <td style={TD}>{num(p.volumen)}</td>
-                              <td style={{ ...TD, color: MUTED }}>{p.rm_estimado != null ? `~${num(p.rm_estimado)}` : "—"}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-          </Seccion>
+          {!compact && seccionEjercicio(data)}
 
-          <Seccion titulo="Series por semana y grupo muscular">
+          <Seccion titulo="Series por semana y grupo muscular" collapsible={compact}>
             {semanas.length === 0 ? (
               <SinDatos />
             ) : (
@@ -383,7 +410,7 @@ export default function TrainingStats({ endpoint, getToken }: { endpoint: string
             )}
           </Seccion>
 
-          <Seccion titulo="Distribución muscular">
+          <Seccion titulo="Distribución muscular" collapsible={compact}>
             {data.distribucion.length === 0 ? (
               <SinDatos />
             ) : (
@@ -403,7 +430,7 @@ export default function TrainingStats({ endpoint, getToken }: { endpoint: string
             )}
           </Seccion>
 
-          <Seccion titulo="Resumen mensual">
+          <Seccion titulo="Resumen mensual" collapsible={compact}>
             {data.meses.length === 0 ? (
               <SinDatos />
             ) : (

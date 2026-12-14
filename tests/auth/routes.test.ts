@@ -9,6 +9,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createServiceClient: () => world, creat
 const users = await import("@/app/api/users/route");
 const cliente = await import("@/app/api/admin/antifragil/[userId]/route");
 const sesionPatch = await import("@/app/api/admin/antifragil/[userId]/sesiones/[sesionId]/route");
+const sesionStart = await import("@/app/api/admin/antifragil/[userId]/sesiones/route");
 const entreno = await import("@/app/api/admin/antifragil/[userId]/entrenos/[entrenoId]/route");
 const recientes = await import("@/app/api/admin/antifragil/sesiones-recientes/route");
 const clientes = await import("@/app/api/admin/antifragil/clientes/route");
@@ -25,8 +26,13 @@ beforeEach(() => {
   world.table("entrenos_antifragil").push({ id: E1, user_id: IDS.clientA, nombre: "Fuerza A", estado: "programado" });
   world.table("bloques_fuerza").push({ id: BF, entreno_id: E1, orden: 0 });
   world.table("ejercicios_fuerza").push({ id: EF, bloque_id: BF, orden: 0, ejercicio_id: CAT });
-  world.table("sesiones").push({ id: S1, user_id: IDS.clientA, entreno_id: E1, origen: "admin", completada: false, fecha: "2026-12-01" });
+  // Sesión abierta hace 10 minutos (p. ej. en otro dispositivo).
+  world.table("sesiones").push({ id: S1, user_id: IDS.clientA, entreno_id: E1, origen: "admin", completada: false, fecha: "2026-12-01", created_at: haceMin(10) });
 });
+
+function haceMin(m: number) {
+  return new Date(Date.now() - m * 60_000).toISOString();
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const call = (h: any, ...a: unknown[]) => h(...a) as Promise<Response>;
@@ -149,5 +155,57 @@ describe("borrado de entrenos", () => {
     const r = await call(entreno.DELETE, req("/x", { method: "DELETE", token: TOKENS.trainer }), params({ userId: IDS.clientA, entrenoId: E1 }));
     expect(r.status).toBe(409);
     expect(world.table("entrenos_antifragil")).toHaveLength(1);
+  });
+});
+
+describe("sesiones activas: sin falsos «Reanudar» y sin perder recuperaciones reales", () => {
+  const E_OLD = "e2e2e2e2-e2e2-4e2e-8e2e-e2e2e2e2e2e2";
+  const S_ORPHAN = "52525252-5252-4525-8525-525252525252";
+  const detalle = async (userId = IDS.clientA) =>
+    (await (await call(cliente.GET, req("/x", { token: TOKENS.trainer }), params({ userId }))).json()).sesion_activa;
+  const panel = async () => {
+    const j = await (await call(clientes.GET, req("/x", { token: TOKENS.trainer }))).json();
+    return j.clientes.find((c: { id: string }) => c.id === IDS.clientA).sesion_activa;
+  };
+
+  it("una pendiente antigua (abandonada) no cuenta como activa ni se borra", async () => {
+    world.table("sesiones").splice(0); // sin la abierta reciente
+    world.table("entrenos_antifragil").push({ id: E_OLD, user_id: IDS.clientA, nombre: "Viejo", estado: "programado" });
+    world.table("sesiones").push({ id: S_ORPHAN, user_id: IDS.clientA, entreno_id: E_OLD, origen: "admin", completada: false, fecha: "2026-10-01", created_at: "2026-10-01T09:00:00.000Z" });
+    expect(await detalle()).toBeNull();
+    expect(await panel()).toBeNull();
+    expect(world.table("sesiones").find((r) => r.id === S_ORPHAN)).toBeTruthy();
+  });
+
+  it("al guardar el entreno, la ficha y el panel vuelven a «Entrenar»", async () => {
+    expect(await panel()).toMatchObject({ sesion_id: S1 });
+    const r = await call(sesionPatch.PATCH, req("/x", { method: "PATCH", token: TOKENS.trainer, body: { series_fuerza: [{ ejercicio_fuerza_id: EF, numero_serie: 1, peso: 60, repeticiones: 8, completada: true }] } }), params({ userId: IDS.clientA, sesionId: S1 }));
+    expect(r.status).toBe(200);
+    expect(await detalle()).toBeNull();
+    expect(await panel()).toBeNull();
+  });
+
+  it("una pendiente de un entreno ya completado no reaparece", async () => {
+    world.table("entrenos_antifragil")[0].estado = "completado";
+    expect(await detalle()).toBeNull();
+  });
+
+  it("empezar un entreno reutiliza la sesión interrumpida reciente, pero no una abandonada hace semanas", async () => {
+    const start = () => call(sesionStart.POST, req("/x", { method: "POST", token: TOKENS.trainer, body: { entreno_id: E1 } }), params({ userId: IDS.clientA }));
+    expect((await (await start()).json()).id).toBe(S1);
+    world.table("sesiones")[0].created_at = "2026-10-01T09:00:00.000Z";
+    const nueva = (await (await start()).json()).id;
+    expect(nueva).not.toBe(S1);
+    expect(world.table("sesiones").map((r) => r.id)).toContain(S1); // la antigua se conserva intacta
+    expect(world.table("sesiones").find((r) => r.id === S1)).toMatchObject({ completada: false, fecha: "2026-12-01" });
+  });
+
+  it("estado de una sesión (borrador): solo del propio cliente y del entrenador", async () => {
+    const estado = (userId: string, token = TOKENS.trainer) => call(sesionPatch.GET, req(`/x?estado=1`, { token }), params({ userId, sesionId: S1 }));
+    const ok = await estado(IDS.clientA);
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ completada: false, entreno_id: E1 });
+    expect((await estado(IDS.clientB)).status).toBe(404);
+    expect((await estado(IDS.clientA, TOKENS.clientA)).status).toBe(403);
   });
 });

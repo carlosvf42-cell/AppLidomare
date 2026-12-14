@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireTrainerForClient } from "@/lib/auth/guards";
+import { ACTIVE_WINDOW_MS } from "@/lib/antifragil/activeSessions";
 
 
 
@@ -33,8 +34,10 @@ export async function POST(
       return NextResponse.json({ error: "Entreno no encontrado" }, { status: 404 });
     }
 
-    // Si ya hay una sesión abierta de este entreno (la app se cerró a mitad
-    // y se vuelve a entrar), la reutilizamos en vez de crear otra huérfana.
+    // Si ya hay una sesión abierta RECIENTE de este entreno (la app se cerró
+    // a mitad y se vuelve a entrar), la reutilizamos en vez de crear otra.
+    // Una pendiente antigua (abandonada) no se reutiliza: el entreno de hoy
+    // se guardaría con la fecha de aquel día. Tampoco se borra.
     const { data: abierta } = await supabase
       .from("sesiones")
       .select("id")
@@ -42,6 +45,7 @@ export async function POST(
       .eq("user_id", userId)
       .eq("origen", "admin")
       .eq("completada", false)
+      .gte("created_at", new Date(Date.now() - ACTIVE_WINDOW_MS).toISOString())
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();

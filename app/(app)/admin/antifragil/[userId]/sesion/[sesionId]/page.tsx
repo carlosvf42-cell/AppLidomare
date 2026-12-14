@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { createBrowserClient } from "@supabase/ssr";
 
 import { isAdmin } from "@/lib/admin";
@@ -104,6 +104,8 @@ type FuncionalGrupo = {
 
 export default function SesionAntifragilDetailPage() {
   const router = useRouter();
+  // Desde "Sesiones recientes" del panel se vuelve al panel; si no, al historial del cliente.
+  const volverAlPanel = useSearchParams().get("volver") === "panel";
   const rawParams = useParams();
   const userId =
     typeof rawParams?.userId === "string" ? rawParams.userId :
@@ -141,6 +143,8 @@ export default function SesionAntifragilDetailPage() {
           .from("sesiones")
           .select("id, fecha, duracion_minutos, rpe, comentario, tipo_resumen, entrenos_antifragil:entreno_id(nombre)")
           .eq("id", sesionId)
+          .eq("user_id", userId)
+          .eq("completada", true)
           .eq("origen", "admin")
           .maybeSingle(),
         supabase
@@ -261,7 +265,7 @@ export default function SesionAntifragilDetailPage() {
 
       setLoading(false);
     })();
-  }, [checking, sesionId]);
+  }, [checking, sesionId, userId]);
 
   if (checking || loading) {
     return (
@@ -277,6 +281,11 @@ export default function SesionAntifragilDetailPage() {
         <p className="text-xs text-center" style={{ color: "#ff8080", fontFamily: FONT_UI }}>
           {error ?? "No se pudo cargar la sesión"}
         </p>
+        <p className="text-center mt-4">
+          <Link href={volverAlPanel ? "/admin/antifragil" : `/admin/antifragil/${userId}?tab=historial`} className="text-xs underline" style={{ color: "rgba(255,255,255,0.6)", fontFamily: FONT_UI }}>
+            Volver
+          </Link>
+        </p>
       </div>
     );
   }
@@ -285,7 +294,7 @@ export default function SesionAntifragilDetailPage() {
     <div className="min-h-screen" style={{ background: "#080808" }}>
       {/* Header */}
       <div className="px-6 pt-14 pb-4 flex items-center gap-3">
-        <Link href={`/admin/antifragil/${userId}`} className="shrink-0" style={{ color: "rgba(255,255,255,0.4)" }}>
+        <Link href={volverAlPanel ? "/admin/antifragil" : `/admin/antifragil/${userId}?tab=historial`} aria-label={volverAlPanel ? "Volver al panel" : "Volver al historial del cliente"} className="shrink-0" style={{ color: "rgba(255,255,255,0.4)" }}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
             <path d="M15 18l-6-6 6-6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
           </svg>

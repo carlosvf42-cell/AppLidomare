@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getActiveTrainerSessionsSafe } from "./activeSessions";
 
 export type ClienteResumen = {
   id: string;
@@ -29,13 +30,8 @@ export async function listAntifragilClients(db: SupabaseClient): Promise<Cliente
   }
 
   const idList = users.map((u) => u.id);
-  const { data: abiertas } = await db
-    .from("sesiones")
-    .select("id, user_id, entreno_id, created_at")
-    .in("user_id", idList)
-    .eq("origen", "admin")
-    .eq("completada", false)
-    .order("created_at", { ascending: false });
+  if (!idList.length) return [];
+  const activa = await getActiveTrainerSessionsSafe(db, idList);
   const { data: hechas } = await db
     .from("sesiones")
     .select("user_id, fecha")
@@ -43,10 +39,6 @@ export async function listAntifragilClients(db: SupabaseClient): Promise<Cliente
     .eq("completada", true)
     .order("fecha", { ascending: false });
 
-  const activa = new Map<string, ClienteResumen["sesion_activa"]>();
-  for (const s of (abiertas ?? []) as Array<{ id: string; user_id: string; entreno_id: string; created_at: string }>) {
-    if (!activa.has(s.user_id)) activa.set(s.user_id, { sesion_id: s.id, entreno_id: s.entreno_id, desde: s.created_at });
-  }
   const ultima = new Map<string, string>();
   for (const s of (hechas ?? []) as Array<{ user_id: string; fecha: string }>) {
     if (!ultima.has(s.user_id)) ultima.set(s.user_id, s.fecha);

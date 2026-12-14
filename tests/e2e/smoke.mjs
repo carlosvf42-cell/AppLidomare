@@ -207,6 +207,10 @@ try {
     eq((await get(`/admin/antifragil/${IDS.clientA}?iniciar=1`, { cookie: "tok-trainer" })).status, 200);
     const d = await (await get(`/api/admin/antifragil/${IDS.clientA}`, { token: "tok-trainer" })).json();
     eq(d.sesion_activa?.sesion_id, "51515151-5151-4515-8515-515151515151");
+    const b = await (await get(`/api/admin/antifragil/${IDS.clientB}`, { token: "tok-trainer" })).json();
+    eq(b.sesion_activa, null, "huérfana antigua de B");
+    const lista = await (await get(`/api/admin/antifragil/clientes`, { token: "tok-trainer" })).json();
+    eq(lista.clientes.find((c) => c.id === IDS.clientB)?.sesion_activa, null, "panel: B en «Entrenar»");
   });
   await check("notas privadas: entrenador crea/lee; cliente no accede", async () => {
     const r = await post(`/api/admin/antifragil/${IDS.clientA}/notas`, { texto: "Nota ficticia de prueba" }, "tok-trainer");

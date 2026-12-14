@@ -62,7 +62,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
       <BottomNav isAdmin={admin} />
       <ReportBugButton />
-      <ResumeLiveBanner />
+      {admin && <ResumeLiveBanner />}
     </div>
   );
 }
