@@ -8,6 +8,11 @@
 const DRAFT_PREFIX = "lidomare-live-draft:";
 const ACTIVE_KEY = "lidomare-live-active";
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
+// Sesiones descartadas en este dispositivo (sesionId → cuándo). Un borrador
+// de una sesión descartada no se vuelve a guardar, restaurar ni anunciar
+// como activo, aunque quede abierta otra pestaña con el entreno.
+const DISCARDED_KEY = "lidomare-live-descartadas";
+const DISCARDED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export const LIVE_ACTIVE_EVENT = "lidomare-live-active-change";
 
@@ -40,7 +45,40 @@ function notify() {
   } catch { /* ignore */ }
 }
 
+function loadDiscarded(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(DISCARDED_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    if (!parsed || typeof parsed !== "object") return {};
+    const now = Date.now();
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === "number" && now - v < DISCARDED_TTL_MS) out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function isLiveDiscarded(sesionId: string | null | undefined): boolean {
+  return !!sesionId && sesionId in loadDiscarded();
+}
+
+/** Descarta en este dispositivo: borra el borrador y recuerda la sesión. */
+export function discardLiveDraft(entrenoId: string, sesionId: string | null) {
+  if (sesionId) {
+    try {
+      const m = loadDiscarded();
+      m[sesionId] = Date.now();
+      localStorage.setItem(DISCARDED_KEY, JSON.stringify(m));
+    } catch { /* ignore */ }
+  }
+  clearLiveDraft(entrenoId);
+}
+
 export function saveLiveDraft(draft: LiveDraft, nombre: string | null) {
+  if (isLiveDiscarded(draft.sesionId)) return;
   try {
     localStorage.setItem(DRAFT_PREFIX + draft.entrenoId, JSON.stringify(draft));
     const prev = localStorage.getItem(ACTIVE_KEY);
@@ -67,6 +105,10 @@ export function loadLiveDraft(entrenoId: string, userId?: string): LiveDraft | n
       return null;
     }
     if (userId !== undefined && draft.userId !== userId) return null;
+    if (isLiveDiscarded(draft.sesionId)) {
+      clearLiveDraft(entrenoId);
+      return null;
+    }
     return draft;
   } catch {
     return null;

@@ -203,14 +203,40 @@ try {
     eq((await post(`/api/admin/antifragil/${IDS.clientB}/sesiones/${FIX.sesA2}/repetir`, {}, "tok-trainer")).status, 404, "sesión de otro cliente");
     eq((await get(`/admin/antifragil/${IDS.clientA}/entreno/${j.entreno_id}/live?prefill=${FIX.sesA2}`, { cookie: "tok-trainer" })).status, 200, "página en vivo");
   });
-  await check("ficha del cliente (inicio en dos pasos) carga; sesión abierta informada", async () => {
-    eq((await get(`/admin/antifragil/${IDS.clientA}?iniciar=1`, { cookie: "tok-trainer" })).status, 200);
+  await check("ficha del cliente carga; sesión abierta informada", async () => {
+    eq((await get(`/admin/antifragil/${IDS.clientA}`, { cookie: "tok-trainer" })).status, 200);
     const d = await (await get(`/api/admin/antifragil/${IDS.clientA}`, { token: "tok-trainer" })).json();
     eq(d.sesion_activa?.sesion_id, "51515151-5151-4515-8515-515151515151");
     const b = await (await get(`/api/admin/antifragil/${IDS.clientB}`, { token: "tok-trainer" })).json();
     eq(b.sesion_activa, null, "huérfana antigua de B");
     const lista = await (await get(`/api/admin/antifragil/clientes`, { token: "tok-trainer" })).json();
     eq(lista.clientes.find((c) => c.id === IDS.clientB)?.sesion_activa, null, "panel: B en «Entrenar»");
+  });
+  await check("«Entrenar» directo y «Descartar»: sin sesión nueva y sin tocar lo guardado", async () => {
+    const guardadas = world.tables.sesiones.filter((s) => s.completada).length;
+    const seriesAntes = world.tables.series_realizadas.length;
+    const e = await post(`/api/admin/antifragil/${IDS.clientB}/entrenos`, { nombre: null, estado: "programado", bloques: [] }, "tok-trainer");
+    eq(e.status, 200, "crear entreno vacío");
+    const entrenoId = (await e.json()).id;
+    eq((await get(`/admin/antifragil/${IDS.clientB}/entreno/${entrenoId}/live?directo=1`, { cookie: "tok-trainer" })).status, 200, "página en vivo directa");
+    const s = await post(`/api/admin/antifragil/${IDS.clientB}/sesiones`, { entreno_id: entrenoId, wellness_entry_id: null }, "tok-trainer");
+    eq(s.status, 200, "sesión iniciada");
+    const sesionId = (await s.json()).id;
+    const activa = await (await get(`/api/admin/antifragil/${IDS.clientB}`, { token: "tok-trainer" })).json();
+    eq(activa.sesion_activa?.sesion_id, sesionId, "B con entreno sin terminar");
+    const del = (id, token = "tok-trainer") => fetch(`${BASE}/api/admin/antifragil/${IDS.clientB}/sesiones/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
+    eq((await del(sesionId, "tok-b")).status, 403, "el cliente no puede descartar");
+    const r = await del(sesionId);
+    eq(r.status, 200, "descartar");
+    eq((await r.json()).entreno_eliminado, true, "entreno vacío retirado");
+    const despues = await (await get(`/api/admin/antifragil/${IDS.clientB}`, { token: "tok-trainer" })).json();
+    eq(despues.sesion_activa, null, "vuelve a «Entrenar»");
+    eq(world.tables.sesiones.some((x) => x.id === sesionId), false, "sesión pendiente eliminada");
+    eq(world.tables.sesiones.filter((x) => x.completada).length, guardadas, "sesiones guardadas intactas");
+    eq(world.tables.series_realizadas.length, seriesAntes, "series guardadas intactas");
+    eq((await del(FIX.sesA2)).status, 404, "sesión de otro cliente");
+    const aDone = await fetch(`${BASE}/api/admin/antifragil/${IDS.clientA}/sesiones/${FIX.sesA2}`, { method: "DELETE", headers: { Authorization: "Bearer tok-trainer" } });
+    eq(aDone.status, 409, "una sesión guardada no se descarta");
   });
   await check("notas privadas: entrenador crea/lee; cliente no accede", async () => {
     const r = await post(`/api/admin/antifragil/${IDS.clientA}/notas`, { texto: "Nota ficticia de prueba" }, "tok-trainer");

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { createBrowserClient } from "@supabase/ssr";
 
 import { isAdmin } from "@/lib/admin";
+import { CONFIRMAR_DESCARTE, crearEntrenoDirecto, descartarEntreno, urlLive } from "@/lib/antifragil/inicioRapido";
 
 type UsuarioRow = {
   id: string;
@@ -71,6 +72,39 @@ export default function AntifragilListPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sesiones, setSesiones] = useState<SesionReciente[]>([]);
+  // Acción en curso por cliente ("entrenar" | "descartar") y su error.
+  const [accion, setAccion] = useState<{ userId: string; tipo: "entrenar" | "descartar" } | null>(null);
+  const [accionError, setAccionError] = useState<{ userId: string; msg: string } | null>(null);
+
+  // «Entrenar»: un toque → sesión en vivo ya empezada.
+  async function entrenar(u: UsuarioRow) {
+    if (!token || accion) return;
+    setAccion({ userId: u.id, tipo: "entrenar" });
+    setAccionError(null);
+    try {
+      const id = await crearEntrenoDirecto(u.id, token);
+      router.push(urlLive(u.id, id, { directo: true }));
+    } catch (e) {
+      setAccionError({ userId: u.id, msg: e instanceof Error ? e.message : "Error de red" });
+      setAccion(null);
+    }
+  }
+
+  // «Descartar»: elimina la sesión sin terminar; no empieza otra.
+  async function descartar(u: UsuarioRow) {
+    if (!token || accion || !u.sesion_activa) return;
+    if (!confirm(CONFIRMAR_DESCARTE)) return;
+    setAccion({ userId: u.id, tipo: "descartar" });
+    setAccionError(null);
+    try {
+      await descartarEntreno(u.id, { sesionId: u.sesion_activa.sesion_id, entrenoId: u.sesion_activa.entreno_id }, token);
+      setUsers((prev) => prev.map((x) => (x.id === u.id ? { ...x, sesion_activa: null } : x)));
+    } catch (e) {
+      setAccionError({ userId: u.id, msg: e instanceof Error ? e.message : "Error de red" });
+    } finally {
+      setAccion(null);
+    }
+  }
   useEffect(() => {
     getSupabase()
       .auth.getSession()
@@ -183,26 +217,56 @@ export default function AntifragilListPage() {
                     )}
                   </p>
                   <div className="flex gap-2">
-                    <Link
-                      href={
-                        u.sesion_activa
-                          ? `/admin/antifragil/${u.id}/entreno/${u.sesion_activa.entreno_id}/live`
-                          : `/admin/antifragil/${u.id}?iniciar=1`
-                      }
-                      className="flex-1 text-center py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase transition-all active:scale-[0.98]"
-                      style={{
-                        background: "#2abfbf",
-                        color: "#000",
-                        fontFamily: "var(--font-ui)",
-                        boxShadow: "0 4px 16px rgba(42,191,191,0.3), inset 0 1px 0 rgba(255,255,255,0.25)",
-                        textDecoration: "none",
-                      }}
-                    >
-                      {u.sesion_activa ? "Reanudar" : "Entrenar"}
-                    </Link>
+                    {u.sesion_activa ? (
+                      <Link
+                        href={urlLive(u.id, u.sesion_activa.entreno_id)}
+                        className="flex-1 flex items-center justify-center text-center py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase transition-all active:scale-[0.98]"
+                        style={{
+                          background: "#2abfbf",
+                          color: "#000",
+                          fontFamily: "var(--font-ui)",
+                          boxShadow: "0 4px 16px rgba(42,191,191,0.3), inset 0 1px 0 rgba(255,255,255,0.25)",
+                          textDecoration: "none",
+                        }}
+                      >
+                        Reanudar
+                      </Link>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => entrenar(u)}
+                        disabled={!!accion}
+                        className="flex-1 flex items-center justify-center text-center py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase transition-all active:scale-[0.98] disabled:opacity-70"
+                        style={{
+                          background: "#2abfbf",
+                          color: "#000",
+                          fontFamily: "var(--font-ui)",
+                          boxShadow: "0 4px 16px rgba(42,191,191,0.3), inset 0 1px 0 rgba(255,255,255,0.25)",
+                          border: "none",
+                        }}
+                      >
+                        {accion?.userId === u.id && accion.tipo === "entrenar" ? "Iniciando…" : "Entrenar"}
+                      </button>
+                    )}
+                    {u.sesion_activa && (
+                      <button
+                        type="button"
+                        onClick={() => descartar(u)}
+                        disabled={!!accion}
+                        className="flex-1 flex items-center justify-center text-center py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase transition-all active:scale-[0.98] disabled:opacity-60"
+                        style={{
+                          background: "rgba(255,128,128,0.06)",
+                          border: "0.5px solid rgba(255,128,128,0.25)",
+                          color: "rgba(255,128,128,0.8)",
+                          fontFamily: "var(--font-ui)",
+                        }}
+                      >
+                        {accion?.userId === u.id && accion.tipo === "descartar" ? "Descartando…" : "Descartar"}
+                      </button>
+                    )}
                     <Link
                       href={`/admin/antifragil/${u.id}`}
-                      className="flex-1 text-center py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase transition-colors active:scale-[0.98]"
+                      className="flex-1 flex items-center justify-center text-center py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase transition-colors active:scale-[0.98]"
                       style={{
                         background: "rgba(42,191,191,0.08)",
                         border: "0.5px solid rgba(42,191,191,0.3)",
@@ -214,6 +278,9 @@ export default function AntifragilListPage() {
                       Ficha
                     </Link>
                   </div>
+                  {accionError?.userId === u.id && (
+                    <p className="mt-2 text-xs" style={{ color: "#ff8080", fontFamily: "var(--font-ui)" }}>{accionError.msg}</p>
+                  )}
                 </div>
               ))}
             </div>
