@@ -1,0 +1,184 @@
+// Smoke test de recorridos reales contra `next start` + Supabase simulado.
+// Uso: npm run build (con NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321)
+//      node tests/e2e/smoke.mjs
+// No usa red externa ni credenciales reales. RESEND_API_KEY se deja vacía:
+// el envío de correo falla en local a propósito (nunca se manda nada).
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { createWorld, startMock, IDS } from "./mock-supabase.mjs";
+
+const PORT = 3100;
+const BASE = `http://localhost:${PORT}`;
+const trainerEmail = readFileSync(new URL("../../lib/admin.ts", import.meta.url), "utf8").match(/"([^"]+@[^"]+)"/)[1];
+
+const world = createWorld(trainerEmail);
+world.log = [];
+const mock = await startMock(world);
+
+const app = spawn("npx", ["next", "start", "-p", String(PORT)], {
+  env: {
+    ...process.env,
+    NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321",
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: "dummy-anon",
+    SUPABASE_SERVICE_ROLE_KEY: "dummy-service",
+    NEXT_PUBLIC_SITE_URL: BASE,
+    RESEND_API_KEY: "",
+    NEXT_TELEMETRY_DISABLED: "1",
+    MCP_ENABLED: process.env.MCP_ENABLED ?? "",
+  },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+let appLog = "";
+app.stdout.on("data", (d) => (appLog += d));
+app.stderr.on("data", (d) => (appLog += d));
+
+for (let i = 0; i < 60; i++) {
+  try {
+    await fetch(`${BASE}/login`);
+    break;
+  } catch {
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
+function cookieFor(token) {
+  const userId = world.tokens.get(token);
+  const user = world.users.find((u) => u.id === userId);
+  const s = { access_token: token, refresh_token: `r-${token}`, token_type: "bearer", expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, user };
+  return `sb-127-auth-token=base64-${Buffer.from(JSON.stringify(s)).toString("base64url")}`;
+}
+
+async function get(path, { token, cookie } = {}) {
+  const headers = {};
+  if (cookie) headers.cookie = cookieFor(cookie);
+  if (token) headers.authorization = `Bearer ${token}`;
+  return fetch(`${BASE}${path}`, { headers, redirect: "manual" });
+}
+async function post(path, body, token) {
+  return fetch(`${BASE}${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify(body),
+    redirect: "manual",
+  });
+}
+
+const results = [];
+async function check(name, fn) {
+  try {
+    await fn();
+    results.push(["OK", name]);
+  } catch (e) {
+    results.push(["FALLO", `${name}: ${e.message}`]);
+  }
+}
+function eq(a, b, what = "") {
+  if (a !== b) throw new Error(`${what} esperado ${JSON.stringify(b)}, obtenido ${JSON.stringify(a)}`);
+}
+const loc = (r) => (r.headers.get("location") ?? "").replace(BASE, "");
+
+try {
+  // ── Acceso y redirecciones ──
+  await check("anónimo en / → /login", async () => {
+    const r = await get("/");
+    eq(r.status, 307, "status");
+    eq(loc(r), "/login");
+  });
+  await check("anónimo en ruta interna → /login?next=", async () => {
+    eq(loc(await get("/progreso")), "/login?next=%2Fprogreso");
+  });
+  await check("anónimo puede abrir /auth/confirm (enlace de invitación)", async () => {
+    eq((await get("/auth/confirm?token_hash=hash_x1234567&type=invite")).status, 200);
+  });
+  await check("con otra sesión abierta, /auth/confirm NO redirige (antes se perdía la invitación)", async () => {
+    eq((await get("/auth/confirm?token_hash=hash_x1234567&type=invite", { cookie: "tok-trainer" })).status, 200);
+  });
+  await check("/auth/callback sin parámetros → /auth/confirm (conserva #access_token)", async () => {
+    eq(loc(await get("/auth/callback?type=invite")), "/auth/confirm?type=invite");
+  });
+  await check("logueado en /login con next interno → destino; con next externo → /", async () => {
+    eq(loc(await get("/login?next=%2Fprogreso", { cookie: "tok-a" })), "/progreso");
+    eq(loc(await get("/login?next=%2F%2Fevil.test", { cookie: "tok-a" })), "/");
+  });
+
+  // ── Aterrizaje por rol (servidor) ──
+  await check("entrenador en / → /admin/antifragil (Entrenos)", async () => {
+    eq(loc(await get("/", { cookie: "tok-trainer" })), "/admin/antifragil");
+  });
+  await check("entrenador ve Entrenos y Clientes", async () => {
+    eq((await get("/admin/antifragil", { cookie: "tok-trainer" })).status, 200);
+    eq((await get("/admin", { cookie: "tok-trainer" })).status, 200);
+    eq((await get("/admin/ajustes", { cookie: "tok-trainer" })).status, 200);
+  });
+  await check("cliente NO entra en /admin/* (redirige en servidor a /)", async () => {
+    for (const p of ["/admin", "/admin/antifragil", `/admin/antifragil/${IDS.clientB}`, "/admin/ajustes"]) {
+      eq(loc(await get(p, { cookie: "tok-a" })), "/", p);
+    }
+  });
+  await check("cliente: Inicio, Entrenamientos y Progreso cargan", async () => {
+    eq((await get("/", { cookie: "tok-a" })).status, 200, "/");
+    eq((await get("/rutinas", { cookie: "tok-a" })).status, 200, "/rutinas");
+    eq((await get("/progreso", { cookie: "tok-a" })).status, 200, "/progreso");
+  });
+  await check("cliente con perfil incompleto (recién invitado) → /onboarding", async () => {
+    eq(loc(await get("/", { cookie: "tok-nuevo" })), "/onboarding");
+  });
+  await check("alertas IA retiradas → /admin/antifragil", async () => {
+    eq(loc(await get("/admin/alertas", { cookie: "tok-trainer" })), "/admin/antifragil");
+  });
+  await check("contenidos y citas siguen accesibles por URL (no se bloquea a nadie)", async () => {
+    eq((await get("/citas/asesoramiento")).status, 200, "asesoramiento público");
+  });
+
+  // ── APIs ──
+  await check("API clientes: 401 anónimo, 403 cliente, 200 entrenador solo Antifrágil", async () => {
+    eq((await get("/api/admin/antifragil/clientes")).status, 401);
+    eq((await get("/api/admin/antifragil/clientes", { token: "tok-a" })).status, 403);
+    const r = await get("/api/admin/antifragil/clientes", { token: "tok-trainer" });
+    eq(r.status, 200);
+    const ids = (await r.json()).clientes.map((c) => c.id).sort().join(",");
+    eq(ids, [IDS.clientA, IDS.clientB].sort().join(","), "clientes");
+  });
+  await check("detalle de usuario no Antifrágil → 404", async () => {
+    eq((await get(`/api/admin/antifragil/${IDS.outsider}`, { token: "tok-trainer" })).status, 404);
+  });
+  await check("invitación nueva: alta provisionada aunque el correo no salga (502 en local)", async () => {
+    const r = await post("/api/invite", { email: "alta.nueva@example.test", id: IDS.outsider }, "tok-trainer");
+    const j = await r.json();
+    eq(r.status, 502, "status (sin RESEND en local)");
+    const u = world.users.find((x) => x.email === "alta.nueva@example.test");
+    eq(j.id, u.id, "id devuelto = id de Auth");
+    eq(world.tables.user_profiles.find((p) => p.user_id === u.id)?.is_antifragil, true, "perfil Antifrágil");
+    eq(world.tables.user_profiles.find((p) => p.user_id === IDS.outsider)?.is_antifragil, false, "id del cuerpo ignorado");
+    const link = world.links.at(-1);
+    eq(link.redirect_to, `${BASE}/auth/confirm`, "redirect_to");
+  });
+  await check("invitación a usuario existente → 200 existing, sin enlace", async () => {
+    const before = world.links.length;
+    const r = await post("/api/invite", { email: "otro@example.test" }, "tok-trainer");
+    eq(r.status, 200);
+    eq((await r.json()).status, "existing");
+    eq(world.links.length, before, "no genera enlace");
+  });
+  await check("recuperación: respuesta genérica para existente y desconocido", async () => {
+    const a = await post("/api/auth/recover", { email: "cliente.a@example.test" });
+    const b = await post("/api/auth/recover", { email: "nadie@example.test" });
+    eq(a.status, 200);
+    eq(b.status, 200);
+    eq((await a.json()).message, (await b.json()).message, "mismo mensaje");
+  });
+  await check("no se invoca ninguna función de IA", async () => {
+    eq(world.functionCalls ?? 0, 0);
+  });
+} finally {
+  app.kill("SIGTERM");
+  mock.close();
+}
+
+const failed = results.filter((r) => r[0] !== "OK");
+for (const [s, n] of results) console.log(`${s.padEnd(5)} ${n}`);
+console.log(`\n${results.length - failed.length}/${results.length} comprobaciones OK`);
+if (failed.length) {
+  console.log("\n--- log app (cola) ---\n" + appLog.slice(-3000));
+  process.exit(1);
+}

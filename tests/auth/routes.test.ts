@@ -11,6 +11,7 @@ const cliente = await import("@/app/api/admin/antifragil/[userId]/route");
 const sesionPatch = await import("@/app/api/admin/antifragil/[userId]/sesiones/[sesionId]/route");
 const entreno = await import("@/app/api/admin/antifragil/[userId]/entrenos/[entrenoId]/route");
 const recientes = await import("@/app/api/admin/antifragil/sesiones-recientes/route");
+const clientes = await import("@/app/api/admin/antifragil/clientes/route");
 
 const E1 = "e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1";
 const S1 = "51515151-5151-4515-8515-515151515151";
@@ -73,6 +74,20 @@ describe("PATCH /api/users (marca Antifrágil)", () => {
   it("DELETE no permite borrarse a sí mismo ni a otro entrenador", async () => {
     const del = (id: string) => call(users.DELETE, req("/api/users", { method: "DELETE", token: TOKENS.trainer, body: { id } }));
     expect((await del(IDS.trainer)).status).toBe(409);
+  });
+  it("DELETE no elimina accesos con histórico de entrenos", async () => {
+    const del = (id: string) => call(users.DELETE, req("/api/users", { method: "DELETE", token: TOKENS.trainer, body: { id } }));
+    expect((await del(IDS.clientA)).status).toBe(409); // tiene la sesión S1
+    expect(world.users.some((u) => u.id === IDS.clientA)).toBe(true);
+    expect((await del(IDS.outsider)).status).toBe(200);
+  });
+  it("GET /api/admin/antifragil/clientes solo devuelve clientes Antifrágil con su sesión activa", async () => {
+    const r = await call(clientes.GET, req("/x", { token: TOKENS.trainer }));
+    const j = await r.json();
+    expect(j.clientes.map((c: { id: string }) => c.id).sort()).toEqual([IDS.clientA, IDS.clientB].sort());
+    const a = j.clientes.find((c: { id: string }) => c.id === IDS.clientA);
+    expect(a.sesion_activa).toMatchObject({ sesion_id: S1, entreno_id: E1 });
+    expect((await call(clientes.GET, req("/x", { token: TOKENS.clientA }))).status).toBe(403);
   });
 });
 

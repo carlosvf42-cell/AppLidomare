@@ -12,7 +12,18 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // El proxy.ts ya garantiza que sólo usuarios autenticados llegan aquí.
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
+  // Sin sesión solo llegan aquí rutas públicas del proxy (p. ej.
+  // /citas/asesoramiento): se muestran sin navegación ni gates.
+  if (!user) {
+    return (
+      <div className="flex flex-col min-h-screen" style={{ background: "transparent" }}>
+        <div style={{ position: "fixed", inset: 0, zIndex: 0, pointerEvents: "none" }}>
+          <AmbientBg />
+        </div>
+        <main className="flex-1" style={{ position: "relative", zIndex: 1 }}>{children}</main>
+      </div>
+    );
+  }
   const admin = isAdmin(user.email);
   if (!admin) {
     const { data: profile } = await supabase

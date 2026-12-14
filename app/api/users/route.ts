@@ -80,6 +80,11 @@ export async function DELETE(request: NextRequest) {
   const { data: target } = await db.auth.admin.getUserById(body.id);
   if (!target?.user) return deny(404, "Usuario no encontrado").response;
   if (roleOf(target.user.email) === "trainer") return deny(409, "No se puede eliminar a un entrenador").response;
+  // Sin borrar histórico: con sesiones registradas no se elimina el acceso.
+  const { data: hist } = await db.from("sesiones").select("id").eq("user_id", body.id).limit(1);
+  if ((hist ?? []).length > 0) {
+    return deny(409, "Tiene entrenos registrados: quita la marca Antifrágil en lugar de eliminar el acceso.").response;
+  }
   const { error } = await db.auth.admin.deleteUser(body.id);
   if (error) return NextResponse.json({ error: "No se pudo eliminar" }, { status: 500 });
   return NextResponse.json({ ok: true });

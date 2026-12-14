@@ -1,0 +1,193 @@
+// Supabase simulado para pruebas locales de recorridos (NO producción).
+// Implementa lo mínimo de GoTrue (/auth/v1) y PostgREST (/rest/v1) que usa
+// la app. Datos 100% ficticios (example.test). Sin red externa.
+import http from "node:http";
+import { randomUUID } from "node:crypto";
+
+export const IDS = {
+  trainer: "11111111-1111-4111-8111-111111111111",
+  clientA: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  clientB: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+  outsider: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+  nuevo: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+};
+
+export function createWorld(trainerEmail) {
+  const now = new Date().toISOString();
+  const users = [
+    { id: IDS.trainer, email: trainerEmail, email_confirmed_at: now, last_sign_in_at: now, created_at: now, user_metadata: { full_name: "Coach Ficticio" } },
+    { id: IDS.clientA, email: "cliente.a@example.test", email_confirmed_at: now, last_sign_in_at: now, created_at: now, user_metadata: { full_name: "Cliente A" } },
+    { id: IDS.clientB, email: "cliente.b@example.test", email_confirmed_at: now, last_sign_in_at: now, created_at: now, user_metadata: { full_name: "Cliente B" } },
+    { id: IDS.outsider, email: "otro@example.test", email_confirmed_at: now, last_sign_in_at: now, created_at: now, user_metadata: { full_name: "Otro" } },
+    { id: IDS.nuevo, email: "nuevo@example.test", email_confirmed_at: now, last_sign_in_at: null, created_at: now, user_metadata: {} },
+  ];
+  const tokens = new Map([
+    ["tok-trainer", IDS.trainer],
+    ["tok-a", IDS.clientA],
+    ["tok-b", IDS.clientB],
+    ["tok-out", IDS.outsider],
+    ["tok-nuevo", IDS.nuevo],
+  ]);
+  const perfil = (id, af) => ({ user_id: id, is_antifragil: af, fecha_nacimiento: "1990-01-01", peso_kg: 70, altura_cm: 175 });
+  const tables = {
+    user_profiles: [perfil(IDS.clientA, true), perfil(IDS.clientB, true), perfil(IDS.outsider, false)],
+    sesiones: [
+      { id: "51515151-5151-4515-8515-515151515151", user_id: IDS.clientA, entreno_id: "e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1", origen: "admin", completada: false, fecha: "2026-12-10", created_at: "2026-12-10T10:00:00Z" },
+    ],
+  };
+  return { users, tokens, tables, links: [], verifyTokens: new Map() };
+}
+
+function send(res, status, body, headers = {}) {
+  res.writeHead(status, { "content-type": "application/json", ...headers });
+  res.end(body === undefined ? "" : JSON.stringify(body));
+}
+
+function parseFilters(url) {
+  const filters = [];
+  for (const [k, v] of url.searchParams) {
+    if (["select", "order", "limit", "offset", "on_conflict", "columns"].includes(k)) continue;
+    const m = v.match(/^(eq|neq|in|is|gte|lte)\.(.*)$/);
+    if (!m) continue;
+    const [, op, raw] = m;
+    filters.push((r) => {
+      const val = r[k];
+      const norm = (x) => (x === "true" ? true : x === "false" ? false : x === "null" ? null : x);
+      if (op === "eq") return String(val) === raw || val === norm(raw);
+      if (op === "neq") return String(val) !== raw;
+      if (op === "is") return (val ?? null) === norm(raw);
+      if (op === "in") return raw.replace(/^\(|\)$/g, "").split(",").map((x) => x.replace(/"/g, "")).includes(String(val));
+      if (op === "gte") return String(val) >= raw;
+      if (op === "lte") return String(val) <= raw;
+      return true;
+    });
+  }
+  return filters;
+}
+
+function userFromAuth(world, req) {
+  const h = req.headers.authorization ?? "";
+  const tok = h.replace(/^Bearer\s+/i, "");
+  const id = world.tokens.get(tok);
+  return id ? world.users.find((u) => u.id === id) : null;
+}
+
+function session(world, user, token) {
+  return {
+    access_token: token,
+    refresh_token: `r-${token}`,
+    token_type: "bearer",
+    expires_in: 3600,
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    user,
+  };
+}
+
+export function startMock(world, port = 54321) {
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, `http://127.0.0.1:${port}`);
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const json = body ? JSON.parse(body) : {};
+    const p = url.pathname;
+    world.log?.push(`${req.method} ${p}`);
+
+    // ── GoTrue ──
+    if (p === "/auth/v1/user" && req.method === "GET") {
+      const u = userFromAuth(world, req);
+      return u ? send(res, 200, u) : send(res, 401, { code: 401, msg: "invalid JWT" });
+    }
+    if (p === "/auth/v1/user" && req.method === "PUT") {
+      const u = userFromAuth(world, req);
+      return u ? send(res, 200, u) : send(res, 401, { msg: "invalid JWT" });
+    }
+    if (p === "/auth/v1/verify" && req.method === "POST") {
+      const id = world.verifyTokens.get(json.token_hash);
+      if (!id) return send(res, 403, { code: 403, error_code: "otp_expired", msg: "Email link is invalid or has expired" });
+      world.verifyTokens.delete(json.token_hash);
+      const user = world.users.find((u) => u.id === id);
+      const tok = `tok-${randomUUID()}`;
+      world.tokens.set(tok, id);
+      return send(res, 200, session(world, user, tok));
+    }
+    if (p === "/auth/v1/logout") return send(res, 204);
+    if (p === "/auth/v1/admin/generate_link" && req.method === "POST") {
+      const email = String(json.email).toLowerCase();
+      let user = world.users.find((u) => u.email === email);
+      if (json.type === "invite" && user?.email_confirmed_at && user.last_sign_in_at) {
+        return send(res, 422, { code: 422, error_code: "email_exists", msg: "A user with this email address has already been registered" });
+      }
+      if (json.type === "recovery" && !user) return send(res, 404, { code: 404, error_code: "user_not_found", msg: "User not found" });
+      if (!user) {
+        user = { id: randomUUID(), email, email_confirmed_at: null, last_sign_in_at: null, created_at: new Date().toISOString(), user_metadata: {} };
+        world.users.push(user);
+      }
+      const hashed_token = `hash_${randomUUID().replace(/-/g, "")}`;
+      world.verifyTokens.set(hashed_token, user.id);
+      world.links.push({ type: json.type, email, hashed_token, redirect_to: url.searchParams.get("redirect_to") ?? json.redirect_to });
+      return send(res, 200, { ...user, action_link: "https://auth.example.test/verify", hashed_token, verification_type: json.type, redirect_to: json.redirect_to, email_otp: "000000" });
+    }
+    if (p === "/auth/v1/admin/users" && req.method === "GET") {
+      const page = Number(url.searchParams.get("page") ?? 1);
+      const per = Number(url.searchParams.get("per_page") ?? 50);
+      return send(res, 200, { users: world.users.slice((page - 1) * per, page * per), aud: "authenticated" });
+    }
+    const mUser = p.match(/^\/auth\/v1\/admin\/users\/([^/]+)$/);
+    if (mUser) {
+      const u = world.users.find((x) => x.id === mUser[1]);
+      if (req.method === "DELETE") {
+        world.users = world.users.filter((x) => x.id !== mUser[1]);
+        return send(res, 200, {});
+      }
+      return u ? send(res, 200, u) : send(res, 404, { msg: "User not found" });
+    }
+
+    // ── PostgREST ──
+    const mRest = p.match(/^\/rest\/v1\/([a-z_]+)$/);
+    if (mRest) {
+      const t = (world.tables[mRest[1]] ??= []);
+      const filters = parseFilters(url);
+      const match = (r) => filters.every((f) => f(r));
+      const wantsObject = (req.headers.accept ?? "").includes("vnd.pgrst.object");
+      const reply = (rows) => {
+        if (wantsObject) {
+          if (rows.length !== 1) return send(res, 406, { code: "PGRST116", message: "JSON object requested, multiple (or no) rows returned" });
+          return send(res, 200, rows[0]);
+        }
+        return send(res, 200, rows, { "content-range": `0-${Math.max(rows.length - 1, 0)}/${rows.length}` });
+      };
+      if (req.method === "GET" || req.method === "HEAD") return reply(t.filter(match));
+      if (req.method === "POST") {
+        const rows = Array.isArray(json) ? json : [json];
+        const conflict = url.searchParams.get("on_conflict");
+        const out = rows.map((r) => {
+          if (conflict) {
+            const keys = conflict.split(",");
+            const ex = t.find((x) => keys.every((k) => x[k] === r[k]));
+            if (ex) return Object.assign(ex, r);
+          }
+          const nr = { id: randomUUID(), created_at: new Date().toISOString(), ...r };
+          t.push(nr);
+          return nr;
+        });
+        return reply(out);
+      }
+      if (req.method === "PATCH") {
+        const rows = t.filter(match);
+        rows.forEach((r) => Object.assign(r, json));
+        return reply(rows);
+      }
+      if (req.method === "DELETE") {
+        world.tables[mRest[1]] = t.filter((r) => !match(r));
+        return reply([]);
+      }
+    }
+    if (p.startsWith("/rest/v1/rpc/")) return send(res, 200, []);
+    if (p.startsWith("/functions/v1/")) {
+      world.functionCalls = (world.functionCalls ?? 0) + 1;
+      return send(res, 200, {});
+    }
+    send(res, 404, { message: `mock: ruta no implementada ${req.method} ${p}` });
+  });
+  return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve(server)));
+}

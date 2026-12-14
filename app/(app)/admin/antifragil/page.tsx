@@ -11,7 +11,8 @@ type UsuarioRow = {
   id: string;
   email: string;
   full_name: string | null;
-  is_antifragil: boolean;
+  sesion_activa: { sesion_id: string; entreno_id: string; desde: string } | null;
+  ultima_sesion: string | null;
 };
 
 type SesionReciente = {
@@ -70,26 +71,6 @@ export default function AntifragilListPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sesiones, setSesiones] = useState<SesionReciente[]>([]);
-  const [iniciandoUserId, setIniciandoUserId] = useState<string | null>(null);
-
-  async function entrenarAhora(userId: string) {
-    if (!token) return;
-    setIniciandoUserId(userId);
-    setError(null);
-    const res = await fetch(`/api/admin/antifragil/${userId}/entrenos`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ nombre: null, estado: "programado", bloques: [] }),
-    });
-    const j = await res.json();
-    if (!res.ok) {
-      setIniciandoUserId(null);
-      setError(j.error ?? "No se pudo iniciar el entreno");
-      return;
-    }
-    router.push(`/admin/antifragil/${userId}/entreno/${j.id}/live`);
-  }
-
   useEffect(() => {
     getSupabase()
       .auth.getSession()
@@ -106,18 +87,12 @@ export default function AntifragilListPage() {
   useEffect(() => {
     if (checking || !token) return;
     Promise.all([
-      fetch("/api/users", { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.json()),
+      fetch("/api/admin/antifragil/clientes", { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.json()),
       fetch("/api/admin/antifragil/sesiones-recientes", { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.json()),
     ])
-      .then(([userData, sesionData]) => {
-        if (userData.error) {
-          setError(userData.error);
-        } else {
-          const af = (userData.users as UsuarioRow[])
-            .filter((u) => u.is_antifragil)
-            .sort((a, b) => displayName(a).localeCompare(displayName(b), "es"));
-          setUsers(af);
-        }
+      .then(([clientesData, sesionData]) => {
+        if (clientesData.error) setError(clientesData.error);
+        else setUsers(clientesData.clientes as UsuarioRow[]);
         if (!sesionData.error && Array.isArray(sesionData.sesiones)) {
           setSesiones(sesionData.sesiones as SesionReciente[]);
         }
@@ -148,7 +123,7 @@ export default function AntifragilListPage() {
   return (
     <div className="min-h-screen" style={{ background: "#080808" }}>
       <div className="px-5 pt-14 pb-6">
-        <p style={EYEBROW}>Antifrágil · Admin</p>
+        <p style={EYEBROW}>Antifrágil · Entrenador</p>
         <h1
           className="mt-0.5"
           style={{ fontFamily: "var(--font-serif)", fontSize: "1.75rem", fontWeight: 400, lineHeight: 1.1, color: "rgba(255,255,255,0.95)" }}
@@ -158,21 +133,6 @@ export default function AntifragilListPage() {
       </div>
 
       <div className="px-4 pb-16 space-y-6">
-        {/* CTA: Nueva rutina */}
-        <Link
-          href="/rutinas/nueva"
-          className="block w-full text-center py-3.5 rounded-2xl text-xs font-semibold tracking-widest uppercase transition-all active:scale-[0.98]"
-          style={{
-            background: "rgba(42,191,191,0.08)",
-            border: "0.5px dashed rgba(42,191,191,0.4)",
-            color: "#2abfbf",
-            fontFamily: "var(--font-ui)",
-            textDecoration: "none",
-          }}
-        >
-          + Nueva rutina
-        </Link>
-
         {error && (
           <p className="text-xs text-center" style={{ color: "#ff8080", fontFamily: "var(--font-ui)" }}>{error}</p>
         )}
@@ -190,7 +150,7 @@ export default function AntifragilListPage() {
                 Aún no hay clientes Antifrágil.
               </p>
               <p style={{ fontSize: 12, color: "rgba(255,255,255,0.25)", fontFamily: "var(--font-ui)", marginTop: 8 }}>
-                Marca alumnos como Antifrágil desde la pestaña Alumnos.
+                Da de alta clientes desde la pestaña Clientes.
               </p>
             </div>
           ) : (
@@ -214,25 +174,32 @@ export default function AntifragilListPage() {
                     </span>
                   </div>
                   <p className="truncate mb-3" style={{ fontSize: 11, color: "rgba(255,255,255,0.35)", fontFamily: "var(--font-ui)", letterSpacing: "0.02em" }}>
-                    {u.email}
+                    {u.sesion_activa ? (
+                      <span style={{ color: "#2abfbf" }}>● Sesión activa desde {formatFecha(u.sesion_activa.desde.slice(0, 10))}</span>
+                    ) : u.ultima_sesion ? (
+                      <>Último entreno: {formatFecha(u.ultima_sesion)}</>
+                    ) : (
+                      <>Sin entrenos registrados</>
+                    )}
                   </p>
                   <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => entrenarAhora(u.id)}
-                      disabled={iniciandoUserId === u.id}
-                      className="flex-1 py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase transition-all active:scale-[0.98] disabled:opacity-60"
+                    <Link
+                      href={
+                        u.sesion_activa
+                          ? `/admin/antifragil/${u.id}/entreno/${u.sesion_activa.entreno_id}/live`
+                          : `/admin/antifragil/${u.id}?iniciar=1`
+                      }
+                      className="flex-1 text-center py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase transition-all active:scale-[0.98]"
                       style={{
                         background: "#2abfbf",
                         color: "#000",
                         fontFamily: "var(--font-ui)",
                         boxShadow: "0 4px 16px rgba(42,191,191,0.3), inset 0 1px 0 rgba(255,255,255,0.25)",
-                        border: "none",
-                        cursor: iniciandoUserId === u.id ? "wait" : "pointer",
+                        textDecoration: "none",
                       }}
                     >
-                      {iniciandoUserId === u.id ? "Iniciando…" : "Entrenar ahora"}
-                    </button>
+                      {u.sesion_activa ? "Reanudar" : "Entrenar"}
+                    </Link>
                     <Link
                       href={`/admin/antifragil/${u.id}`}
                       className="flex-1 text-center py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase transition-colors active:scale-[0.98]"
@@ -244,7 +211,7 @@ export default function AntifragilListPage() {
                         textDecoration: "none",
                       }}
                     >
-                      Ver cliente
+                      Ficha
                     </Link>
                   </div>
                 </div>

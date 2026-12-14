@@ -55,7 +55,7 @@ export default function AjustesPage() {
 
   async function handleSignOut() {
     setSigningOut(true);
-    await getSupabase().auth.signOut();
+    await getSupabase().auth.signOut({ scope: "local" });
     router.replace("/login");
   }
 

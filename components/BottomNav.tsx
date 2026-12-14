@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { IconHome, IconUser } from "@/components/design/icons";
+import { IconHome } from "@/components/design/icons";
 import LensSheen from "@/components/design/LensSheen";
 
 type IconProps = { active: boolean };
@@ -15,9 +15,9 @@ type Tab = {
 };
 
 const USER_TABS: readonly Tab[] = [
-  { href: "/",          label: "home",      Icon: IconHome,  match: (p) => p === "/" },
-  { href: "/rutinas", label: "entrenos", Icon: IconDumbbell, match: (p) => p.startsWith("/rutinas") },
-  { href: "/perfil",    label: "perfil",    Icon: IconUser,  match: (p) => p.startsWith("/perfil") },
+  { href: "/", label: "inicio", Icon: IconHome, match: (p) => p === "/" || p.startsWith("/perfil") },
+  { href: "/rutinas", label: "entrenamientos", Icon: IconDumbbell, match: (p) => p.startsWith("/rutinas") },
+  { href: "/progreso", label: "progreso", Icon: IconChart, match: (p) => p.startsWith("/progreso") },
 ] as const;
 
 const ADMIN_TABS: readonly Tab[] = [
@@ -29,7 +29,7 @@ const ADMIN_TABS: readonly Tab[] = [
   },
   {
     href: "/admin",
-    label: "alumnos",
+    label: "clientes",
     Icon: IconUsers,
     match: (p) => p === "/admin" || p.startsWith("/admin/alumnos"),
   },
@@ -136,7 +136,7 @@ function NavShell({ tabs, pathname }: { tabs: readonly Tab[]; pathname: string }
   );
 }
 
-/* ── Admin-tab icons ────────────────────────────────────────────── */
+/* ── Iconos de pestañas ─────────────────────────────────────────── */
 
 function IconDumbbell({ active }: IconProps) {
   const c = active ? "var(--accent)" : "var(--muted-2)";
@@ -153,18 +153,11 @@ function IconDumbbell({ active }: IconProps) {
   );
 }
 
-function IconShield({ active }: IconProps) {
+function IconChart({ active }: IconProps) {
   const c = active ? "var(--accent)" : "var(--muted-2)";
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-      <path
-        d="M12 3l8 3v6c0 4.5-3.2 8.5-8 9.5-4.8-1-8-5-8-9.5V6l8-3z"
-        stroke={c}
-        strokeWidth="1.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path d="M12 9v3M12 14.5v.01" stroke={c} strokeWidth="1.6" strokeLinecap="round" />
+      <path d="M4 19h16M7 16v-4M12 16V8M17 16v-6" stroke={c} strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }

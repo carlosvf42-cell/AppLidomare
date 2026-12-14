@@ -7,9 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
 import GlassCard from "@/components/design/GlassCard";
 import { IconArrow } from "@/components/design/icons";
-import ProgresoSection from "@/components/ProgresoSection";
 
-import { isAdmin } from "@/lib/admin";
 
 type HealthEstado = "ok" | "caution" | "danger";
 
@@ -52,7 +50,8 @@ export default function PerfilPage() {
 
   async function handleSignOut() {
     const supabase = createClient();
-    await supabase.auth.signOut();
+    // local: no revoca otras sesiones ni accesos OAuth concedidos.
+    await supabase.auth.signOut({ scope: "local" });
     router.push("/login");
     router.refresh();
   }
@@ -165,29 +164,6 @@ export default function PerfilPage() {
         </Link>
       </div>
 
-      {/* Admin mode toggle */}
-      {isAdmin(email) && (
-        <div className="mx-4 mb-3">
-          <button
-            type="button"
-            onClick={() => {
-              router.push("/admin/antifragil");
-            }}
-            className="block w-full ds-pressable"
-            style={{ background: "none", border: "none", padding: 0, cursor: "pointer" }}
-          >
-            <GlassCard variant="light" style={{ borderRadius: 16, padding: "16px 20px" }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", position: "relative", zIndex: 1 }}>
-                <span className="text-xs tracking-[0.15em] uppercase" style={{ color: "var(--fg-3)" }}>
-                  Panel de admin
-                </span>
-                <IconArrow c="rgba(255,255,255,0.3)" />
-              </div>
-            </GlassCard>
-          </button>
-        </div>
-      )}
-
       {/* Sign out */}
       <div className="mx-4 mb-6">
         <button onClick={handleSignOut} className="w-full ds-pressable" style={{ background: "none", border: "none", padding: 0, cursor: "pointer" }}>
@@ -203,11 +179,17 @@ export default function PerfilPage() {
         </button>
       </div>
 
-      {/* Separador */}
-      <div className="mx-4 mb-2" style={{ height: "0.5px", background: "rgba(255,255,255,0.07)" }} />
-
-      {/* Mi Progreso */}
-      <ProgresoSection />
+      {/* Progreso: ahora en su propia pestaña */}
+      <div className="mx-4 mb-6">
+        <Link href="/progreso" className="block ds-pressable" style={{ textDecoration: "none" }}>
+          <GlassCard variant="light" style={{ borderRadius: 16, padding: "16px 20px" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", position: "relative", zIndex: 1 }}>
+              <span className="text-xs tracking-[0.15em] uppercase" style={{ color: "var(--fg-3)" }}>Ver mi progreso</span>
+              <IconArrow c="rgba(255,255,255,0.3)" />
+            </div>
+          </GlassCard>
+        </Link>
+      </div>
     </div>
   );
 }
