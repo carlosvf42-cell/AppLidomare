@@ -5,8 +5,10 @@
 // revocación y tokens inválidos. Solo cuentas ficticias.
 //
 // LOCAL (por defecto): Supabase simulado + `next start`.
-//   NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321 npm run build
+//   NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321 NEXT_PUBLIC_SUPABASE_ANON_KEY=mock-anon-key npm run build
 //   node tests/e2e/mcp-oauth-e2e.mjs
+//   (Next incrusta NEXT_PUBLIC_* al compilar: con otra clave el mock responde
+//   «Invalid API key» y el MCP falla en initialize. El smoke acepta esta.)
 //
 // STAGING (nunca producción): define todas estas variables.
 //   E2E_APP_URL          https://staging.example        (app con MCP activo)

@@ -14,6 +14,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createServiceClient: () => world, creat
 const estadisticas = await import("@/app/api/me/estadisticas/route");
 const cliente = await import("@/app/api/admin/antifragil/[userId]/route");
 const estado = await import("@/app/api/oauth/estado/route");
+const sesion = await import("@/app/api/admin/antifragil/[userId]/sesiones/[sesionId]/route");
 
 const jwt = (claims: Record<string, unknown>) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
 const ASIS_A = jwt({ sub: IDS.clientA, role: "authenticated", client_id: "dcr-1", session_id: "s-1" });
@@ -33,6 +34,17 @@ describe("tokens de asistente fuera del MCP", () => {
     expect((await call(estadisticas.GET, req("/x", { token: ASIS_A }))).status).toBe(403);
     expect((await call(estado.GET, req("/x", { token: ASIS_A }))).status).toBe(403);
     expect((await call(cliente.GET, req("/x", { token: ASIS_TRAINER }), params({ userId: IDS.clientA }))).status).toBe(403);
+  });
+  it("un asistente no puede descartar un entreno en curso (acción destructiva)", async () => {
+    const S = "51515151-5151-4515-8515-515151515151";
+    world.table("sesiones").push({ id: S, user_id: IDS.clientA, entreno_id: null, origen: "admin", completada: false, fecha: "2026-12-01", created_at: new Date().toISOString() });
+    const r = await call(sesion.DELETE, req("/x", { method: "DELETE", token: ASIS_TRAINER }), params({ userId: IDS.clientA, sesionId: S }));
+    expect(r.status).toBe(403);
+    expect(world.table("sesiones").some((x) => x.id === S)).toBe(true);
+    // Control: con la sesión normal del entrenador sí se descarta.
+    const ok = await call(sesion.DELETE, req("/x", { method: "DELETE", token: TOKENS.trainer }), params({ userId: IDS.clientA, sesionId: S }));
+    expect(ok.status).toBe(200);
+    expect(world.table("sesiones").some((x) => x.id === S)).toBe(false);
   });
   it("la sesión normal de la app sigue funcionando", async () => {
     expect((await call(estado.GET, req("/x", { token: TOKENS.clientA }))).status).toBe(200);
