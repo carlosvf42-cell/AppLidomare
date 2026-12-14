@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { createBrowserClient } from "@supabase/ssr";
-import WorkloadChart from "@/components/health/WorkloadChart";
-import WellnessChart from "@/components/WellnessChart";
+import IniciarSesion from "@/components/antifragil/IniciarSesion";
+import TrainingStats from "@/components/antifragil/TrainingStats";
+import TrainerNotes from "@/components/antifragil/TrainerNotes";
 
 import { isAdmin } from "@/lib/admin";
 import { clearLiveDraft, loadLiveActive, type LiveActive } from "@/lib/liveDraft";
@@ -38,6 +39,8 @@ type ClienteData = {
     entreno_id: string;
     entrenos_antifragil: { tipo: string; nombre: string | null } | null;
   }>;
+  /** Sesión iniciada y sin guardar (puede estar en otro dispositivo). */
+  sesion_activa?: { sesion_id: string; entreno_id: string; desde: string } | null;
 };
 
 type SesionCliente = {
@@ -164,6 +167,12 @@ function formatFecha(fecha: string): string {
 export default function ClienteDetailPage() {
   const router = useRouter();
   const rawParams = useParams();
+  const searchParams = useSearchParams();
+  const autoIniciar = searchParams.get("iniciar") === "1";
+  const getToken = useCallback(async () => {
+    const { data } = await getSupabase().auth.getSession();
+    return data.session?.access_token ?? null;
+  }, []);
   const userId =
     typeof rawParams?.userId === "string"
       ? rawParams.userId
@@ -179,38 +188,6 @@ export default function ClienteDetailPage() {
   const [duplicandoId, setDuplicandoId] = useState<string | null>(null);
   const [borrandoId, setBorrandoId] = useState<string | null>(null);
   const [iniciandoVacio, setIniciandoVacio] = useState(false);
-  const [analizando, setAnalizando] = useState(false);
-  const [analisis, setAnalisis] = useState<{
-    nivel_riesgo: string;
-    mensaje_usuario: string | null;
-    razonamiento: string | null;
-    recomendacion: string | null;
-    categoria: string | null;
-  } | null>(null);
-
-  async function analizarAhora() {
-    if (!token || !userId) return;
-    setAnalizando(true);
-    setError(null);
-    setAnalisis(null);
-    try {
-      const supabase = getSupabase();
-      const { data, error: fnErr } = await supabase.functions.invoke("analizar-usuario", {
-        body: { user_id: userId },
-      });
-      if (fnErr) {
-        setError(fnErr.message ?? "No se pudo ejecutar el análisis");
-      } else if ((data as any)?.error) {
-        setError((data as any).error);
-      } else {
-        setAnalisis(data as any);
-      }
-    } catch (e: any) {
-      setError(e?.message ?? "Error de red al analizar");
-    } finally {
-      setAnalizando(false);
-    }
-  }
   const [siguientesOpen, setSiguientesOpen] = useState(true);
   const [historialClienteOpen, setHistorialClienteOpen] = useState(false);
   const [historialCliente, setHistorialCliente] = useState<SesionCliente[]>([]);
@@ -464,18 +441,6 @@ export default function ClienteDetailPage() {
           </section>
         )}
 
-        {/* Carga de entrenamiento */}
-        <section>
-          <p className="mb-3 px-1" style={EYEBROW}>Carga de entrenamiento</p>
-          <WorkloadChart userId={data.user.id} />
-        </section>
-
-        {/* Wellness */}
-        <section>
-          <p className="mb-3 px-1" style={EYEBROW}>Wellness</p>
-          <WellnessChart userId={data.user.id} />
-        </section>
-
         {/* Rutina de usuario */}
         <section>
           <p className="mb-3 px-1" style={EYEBROW}>Rutina de usuario</p>
@@ -587,22 +552,34 @@ export default function ClienteDetailPage() {
               </button>
             </>
           ) : (
-          <button
-            type="button"
-            onClick={iniciarEntrenoVacio}
-            disabled={iniciandoVacio}
-            className="w-full py-4 rounded-2xl text-sm font-semibold tracking-widest uppercase transition-all active:scale-[0.98] text-center disabled:opacity-60"
-            style={{
-              background: "#2abfbf",
-              color: "#000",
-              fontFamily: "var(--font-ui)",
-              boxShadow: "0 4px 24px rgba(42,191,191,0.4), inset 0 1px 0 rgba(255,255,255,0.25)",
-              border: "none",
-              cursor: iniciandoVacio ? "wait" : "pointer",
-            }}
-          >
-            {iniciandoVacio ? "Iniciando…" : "Entrenar ahora"}
-          </button>
+            <>
+              {data.sesion_activa && (
+                <div className="rounded-2xl px-4 py-3 space-y-2" style={{ background: "rgba(255,200,80,0.06)", border: "0.5px solid rgba(255,200,80,0.25)" }}>
+                  <p className="text-xs" style={{ color: "rgba(255,220,150,0.95)", fontFamily: "var(--font-ui)", lineHeight: 1.5 }}>
+                    Hay una sesión iniciada el {new Date(data.sesion_activa.desde).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} sin guardar. Lo marcado solo está en el dispositivo donde se empezó.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => router.push(`/admin/antifragil/${data.user.id}/entreno/${data.sesion_activa!.entreno_id}/live`)}
+                    className="w-full py-2.5 rounded-xl text-[10px] font-semibold tracking-widest uppercase"
+                    style={{ background: "rgba(255,200,80,0.1)", border: "0.5px solid rgba(255,200,80,0.35)", color: "#ffc850", fontFamily: "var(--font-ui)" }}
+                  >
+                    Continuar esa sesión aquí
+                  </button>
+                </div>
+              )}
+              <IniciarSesion
+                userId={data.user.id}
+                clienteNombre={nombre}
+                getToken={getToken}
+                autoOpen={autoIniciar}
+                ultimaSesion={(() => {
+                  const u = [...data.sesiones].filter((x) => x.completada && x.entreno_id).sort((x, y) => y.fecha.localeCompare(x.fecha))[0];
+                  return u ? { id: u.id, fecha: u.fecha, nombre: u.entrenos_antifragil?.nombre ?? null } : null;
+                })()}
+                programados={data.entrenos.map((e) => ({ id: e.id, nombre: e.nombre, tipo: e.tipo }))}
+              />
+            </>
           )}
           <Link
             href={`/admin/antifragil/${data.user.id}/entreno/nuevo`}
@@ -618,77 +595,6 @@ export default function ClienteDetailPage() {
             Programar nuevo entreno
           </Link>
         </div>
-
-        {/* Analizar ahora — IA */}
-        <section>
-          <p className="mb-3 px-1" style={EYEBROW}>Análisis IA</p>
-          <button
-            type="button"
-            onClick={analizarAhora}
-            disabled={analizando}
-            className="w-full py-3 rounded-2xl text-xs font-semibold tracking-widest uppercase active:scale-[0.98] disabled:opacity-60"
-            style={{
-              background: "rgba(42,191,191,0.08)",
-              border: "0.5px dashed rgba(42,191,191,0.4)",
-              color: "#2abfbf",
-              fontFamily: "var(--font-ui)",
-            }}
-          >
-            {analizando ? "Analizando…" : "Analizar ahora"}
-          </button>
-
-          {analisis && (() => {
-            const NIVEL: Record<string, { label: string; color: string; bg: string; border: string; emoji: string }> = {
-              verde: { label: "Sin riesgo", color: "#2abfbf", bg: "rgba(42,191,191,0.10)", border: "rgba(42,191,191,0.4)", emoji: "🟢" },
-              amarillo: { label: "Precaución", color: "#EF9F27", bg: "rgba(239,159,39,0.10)", border: "rgba(239,159,39,0.4)", emoji: "🟡" },
-              rojo: { label: "Alerta", color: "#E24B4A", bg: "rgba(226,75,74,0.10)", border: "rgba(226,75,74,0.4)", emoji: "🔴" },
-            };
-            const m = NIVEL[analisis.nivel_riesgo] ?? NIVEL.verde;
-            return (
-              <div className="mt-3 rounded-2xl px-4 py-4 space-y-3" style={GLASS}>
-                <div className="flex items-center justify-between gap-2">
-                  <span style={{ fontSize: 16 }}>{m.emoji}</span>
-                  <span
-                    className="px-2 py-0.5 rounded text-[9px] tracking-[0.2em] uppercase font-semibold"
-                    style={{ background: m.bg, border: `0.5px solid ${m.border}`, color: m.color, fontFamily: "var(--font-ui)" }}
-                  >
-                    {m.label}
-                  </span>
-                </div>
-                {analisis.razonamiento && (
-                  <div>
-                    <p className="text-[9px] tracking-[0.2em] uppercase mb-1" style={{ color: "rgba(255,255,255,0.4)", fontFamily: "var(--font-ui)" }}>
-                      Razonamiento
-                    </p>
-                    <p className="text-xs" style={{ color: "rgba(255,255,255,0.85)", fontFamily: "var(--font-ui)", lineHeight: 1.5, letterSpacing: "0.02em" }}>
-                      {analisis.razonamiento}
-                    </p>
-                  </div>
-                )}
-                {analisis.recomendacion && (
-                  <div>
-                    <p className="text-[9px] tracking-[0.2em] uppercase mb-1" style={{ color: "rgba(42,191,191,0.7)", fontFamily: "var(--font-ui)" }}>
-                      Recomendación
-                    </p>
-                    <p className="text-xs" style={{ color: "rgba(255,255,255,0.85)", fontFamily: "var(--font-ui)", lineHeight: 1.5, letterSpacing: "0.02em" }}>
-                      {analisis.recomendacion}
-                    </p>
-                  </div>
-                )}
-                {analisis.mensaje_usuario && (
-                  <div className="rounded-xl px-3 py-2.5" style={{ background: "rgba(42,191,191,0.06)", border: "0.5px solid rgba(42,191,191,0.25)" }}>
-                    <p className="text-[9px] tracking-[0.2em] uppercase mb-1" style={{ color: "rgba(42,191,191,0.7)", fontFamily: "var(--font-ui)" }}>
-                      Mensaje al usuario
-                    </p>
-                    <p className="text-xs" style={{ color: "rgba(255,255,255,0.95)", fontFamily: "var(--font-ui)", lineHeight: 1.5, letterSpacing: "0.02em" }}>
-                      {analisis.mensaje_usuario}
-                    </p>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-        </section>
 
         {/* Siguientes entrenos */}
         <section>
@@ -713,7 +619,7 @@ export default function ClienteDetailPage() {
                 Sin entrenos programados
               </p>
               <p style={{ fontSize: 11, color: "rgba(255,255,255,0.25)", fontFamily: "var(--font-ui)", marginTop: 6, letterSpacing: "0.02em" }}>
-                Programa el próximo entreno desde "Entrenar ahora"
+                Programa el próximo entreno desde «Entrenar ahora»
               </p>
             </div>
           ) : (
@@ -957,6 +863,17 @@ export default function ClienteDetailPage() {
               </div>
             )
           )}
+        </section>
+        {/* Estadísticas (solo series completadas de sesiones guardadas) */}
+        <section>
+          <p className="mb-3 px-1" style={EYEBROW}>Estadísticas</p>
+          <TrainingStats key={data.user.id} endpoint={`/api/admin/antifragil/${data.user.id}/estadisticas`} getToken={getToken} />
+        </section>
+
+        {/* Notas privadas del entrenador */}
+        <section>
+          <p className="mb-3 px-1" style={EYEBROW}>Notas privadas</p>
+          <TrainerNotes userId={data.user.id} getToken={getToken} />
         </section>
       </div>
     </div>

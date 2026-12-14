@@ -1,21 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { createBrowserClient } from "@supabase/ssr";
-import { IconHome, IconGrid, IconCal, IconUser } from "@/components/design/icons";
+import { IconHome } from "@/components/design/icons";
 import LensSheen from "@/components/design/LensSheen";
-import { useAdminMode } from "@/lib/useAdminMode";
-
-import { isAdmin as checkIsAdmin } from "@/lib/admin";
-
-function getSupabase() {
-  return createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-  );
-}
 
 type IconProps = { active: boolean };
 
@@ -27,10 +15,9 @@ type Tab = {
 };
 
 const USER_TABS: readonly Tab[] = [
-  { href: "/",          label: "home",      Icon: IconHome,  match: (p) => p === "/" },
-  { href: "/contenido", label: "contenido", Icon: IconGrid,  match: (p) => p.startsWith("/contenido") },
-  { href: "/citas",     label: "citas",     Icon: IconCal,   match: (p) => p.startsWith("/citas") },
-  { href: "/perfil",    label: "perfil",    Icon: IconUser,  match: (p) => p.startsWith("/perfil") },
+  { href: "/", label: "inicio", Icon: IconHome, match: (p) => p === "/" || p.startsWith("/perfil") },
+  { href: "/rutinas", label: "entrenamientos", Icon: IconDumbbell, match: (p) => p.startsWith("/rutinas") },
+  { href: "/progreso", label: "progreso", Icon: IconChart, match: (p) => p.startsWith("/progreso") },
 ] as const;
 
 const ADMIN_TABS: readonly Tab[] = [
@@ -41,14 +28,8 @@ const ADMIN_TABS: readonly Tab[] = [
     match: (p) => p.startsWith("/admin/antifragil") || p.startsWith("/admin/entrenos"),
   },
   {
-    href: "/admin/alertas",
-    label: "alertas",
-    Icon: IconShield,
-    match: (p) => p.startsWith("/admin/alertas"),
-  },
-  {
     href: "/admin",
-    label: "alumnos",
+    label: "clientes",
     Icon: IconUsers,
     match: (p) => p === "/admin" || p.startsWith("/admin/alumnos"),
   },
@@ -60,21 +41,8 @@ const ADMIN_TABS: readonly Tab[] = [
   },
 ] as const;
 
-export default function BottomNav() {
+export default function BottomNav({ isAdmin }: { isAdmin: boolean }) {
   const pathname = usePathname();
-  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
-  const [adminMode] = useAdminMode();
-
-  useEffect(() => {
-    let cancelled = false;
-    getSupabase().auth.getSession().then(({ data }) => {
-      if (cancelled) return;
-      setIsAdmin(checkIsAdmin(data.session?.user?.email));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [pathname]);
 
   // Hide on antifragil entreno workflows (builder, edit, live) so the fixed
   // bottom action bar (save/finalize) doesn't get covered by the nav.
@@ -82,10 +50,7 @@ export default function BottomNav() {
     return null;
   }
 
-  if (isAdmin === null) return null; // wait for session
-  // Single source of truth: adminMode from useAdminMode hook (synced via
-  // storage + custom events). Non-admin users always see USER_TABS.
-  const tabs = isAdmin && adminMode ? ADMIN_TABS : USER_TABS;
+  const tabs = isAdmin ? ADMIN_TABS : USER_TABS;
   return <NavShell tabs={tabs} pathname={pathname} />;
 }
 
@@ -171,7 +136,7 @@ function NavShell({ tabs, pathname }: { tabs: readonly Tab[]; pathname: string }
   );
 }
 
-/* ── Admin-tab icons ────────────────────────────────────────────── */
+/* ── Iconos de pestañas ─────────────────────────────────────────── */
 
 function IconDumbbell({ active }: IconProps) {
   const c = active ? "var(--accent)" : "var(--muted-2)";
@@ -188,18 +153,11 @@ function IconDumbbell({ active }: IconProps) {
   );
 }
 
-function IconShield({ active }: IconProps) {
+function IconChart({ active }: IconProps) {
   const c = active ? "var(--accent)" : "var(--muted-2)";
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-      <path
-        d="M12 3l8 3v6c0 4.5-3.2 8.5-8 9.5-4.8-1-8-5-8-9.5V6l8-3z"
-        stroke={c}
-        strokeWidth="1.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path d="M12 9v3M12 14.5v.01" stroke={c} strokeWidth="1.6" strokeLinecap="round" />
+      <path d="M4 19h16M7 16v-4M12 16V8M17 16v-6" stroke={c} strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }

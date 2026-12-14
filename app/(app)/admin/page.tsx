@@ -13,6 +13,7 @@ type UsuarioRow = {
   created_at: string;
   full_name: string | null;
   is_antifragil: boolean;
+  pending?: boolean;
 };
 
 function getSupabase() {
@@ -57,7 +58,7 @@ export default function AdminPage() {
 
   // Invite state
   const [email, setEmail] = useState("");
-  const [inviteAntifragil, setInviteAntifragil] = useState(false);
+  const [inviteAntifragil, setInviteAntifragil] = useState(true);
   const [inviteStatus, setInviteStatus] = useState<"idle" | "ok" | "error">("idle");
   const [inviteMsg, setInviteMsg] = useState("");
   const [isSending, startSend] = useTransition();
@@ -120,23 +121,20 @@ export default function AdminPage() {
         const res = await fetch("/api/invite", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ email: email.trim() }),
+          // El servidor da de alta al cliente con el id que devuelve Supabase
+          // Auth (idempotente); el navegador no manda ids.
+          body: JSON.stringify({ email: email.trim(), antifragil: inviteAntifragil }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (res.ok) {
-          // If marked antifragil, set the flag on the new user (returned id)
-          const newUserId = data.user?.id ?? data.id;
-          if (inviteAntifragil && newUserId) {
-            await fetch("/api/users", {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-              body: JSON.stringify({ id: newUserId, is_antifragil: true }),
-            });
-          }
           setInviteStatus("ok");
-          setInviteMsg("Invitación enviada correctamente.");
+          setInviteMsg(
+            data.status === "existing"
+              ? "Ese email ya tenía cuenta: queda dado de alta. Puede entrar con su contraseña o recuperarla desde el login."
+              : "Invitación enviada correctamente."
+          );
           setEmail("");
-          setInviteAntifragil(false);
+          setInviteAntifragil(true);
           // Refresh users list
           fetch("/api/users", { headers: { Authorization: `Bearer ${token}` } })
             .then((r) => r.json())
@@ -157,6 +155,27 @@ export default function AdminPage() {
       } catch (err: any) {
         setInviteStatus("error");
         setInviteMsg(err.message ?? "Error de red.");
+      }
+    });
+  }
+
+  // Reintento idempotente: misma cuenta, enlace nuevo, sin duplicar el alta.
+  function reenviarInvitacion(user: UsuarioRow) {
+    setInviteStatus("idle");
+    setInviteMsg("");
+    startSend(async () => {
+      try {
+        const res = await fetch("/api/invite", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ email: user.email, antifragil: user.is_antifragil }),
+        });
+        const data = await res.json().catch(() => ({}));
+        setInviteStatus(res.ok ? "ok" : "error");
+        setInviteMsg(res.ok ? `Invitación reenviada a ${user.email}.` : data.error ?? "No se pudo reenviar.");
+      } catch {
+        setInviteStatus("error");
+        setInviteMsg("Error de red.");
       }
     });
   }
@@ -232,7 +251,7 @@ export default function AdminPage() {
           className="mt-0.5"
           style={{ fontFamily: "var(--font-serif)", fontSize: "1.75rem", fontWeight: 400, lineHeight: 1.1, color: "rgba(255,255,255,0.95)" }}
         >
-          Alumnos
+          Clientes
         </h1>
       </div>
 
@@ -263,14 +282,14 @@ export default function AdminPage() {
           </Link>
         </section>
 
-        {/* ── Invitar alumno ── */}
+        {/* ── Alta de cliente ── */}
         <section>
-          <p className="text-[10px] tracking-[0.2em] uppercase text-[#444] mb-3 px-1">Invitar alumno</p>
+          <p className="text-[10px] tracking-[0.2em] uppercase text-[#444] mb-3 px-1">Dar de alta cliente</p>
           <div className="rounded-xl px-4 py-4 space-y-3" style={{ background: "#141414", border: "1px solid #222" }}>
             <form onSubmit={handleInvite} className="space-y-3">
               <div>
                 <label className="block text-[10px] tracking-[0.2em] uppercase text-[#555] mb-2">
-                  Email del alumno
+                  Email del cliente
                 </label>
                 <input
                   type="email"
@@ -279,7 +298,7 @@ export default function AdminPage() {
                     setEmail(e.target.value);
                     setInviteStatus("idle");
                   }}
-                  placeholder="alumno@email.com"
+                  placeholder="cliente@email.com"
                   required
                   className="w-full bg-[#1a1a1a] border border-[#222] rounded-lg px-4 py-3 text-[#f0f0f0] placeholder-[#333] text-sm outline-none focus:border-[#2abfbf] transition-colors"
                 />
@@ -289,7 +308,7 @@ export default function AdminPage() {
               <label className="flex items-center justify-between gap-3 px-1 cursor-pointer">
                 <div>
                   <span className="text-xs text-[#ccc] font-light">Cliente Antifrágil</span>
-                  <p className="text-[10px] text-[#555] mt-0.5">Marca a este alumno como cliente Antifrágil</p>
+                  <p className="text-[10px] text-[#555] mt-0.5">Cliente de entrenamiento Antifrágil</p>
                 </div>
                 <button
                   type="button"
@@ -339,10 +358,10 @@ export default function AdminPage() {
           </div>
         </section>
 
-        {/* ── Alumnos registrados ── */}
+        {/* ── Accesos ── */}
         <section>
           <p className="text-[10px] tracking-[0.2em] uppercase text-[#444] mb-3 px-1">
-            Alumnos registrados
+            Accesos
             {!usersLoading && !usersError && (
               <span className="ml-2 normal-case text-[#333]">({usuarios.length})</span>
             )}
@@ -389,7 +408,23 @@ export default function AdminPage() {
                       {u.is_antifragil && <AntifragilBadge />}
                     </div>
                     <p className="text-[#555] text-xs mt-0.5">
-                      Último acceso: {formatDate(u.last_sign_in_at)}
+                      {u.pending ? (
+                        <>
+                          <span style={{ color: "rgba(255,176,64,0.85)" }}>Invitación pendiente</span>
+                          {" · "}
+                          <button
+                            type="button"
+                            disabled={isSending}
+                            onClick={() => reenviarInvitacion(u)}
+                            className="underline disabled:opacity-50"
+                            style={{ color: "#2abfbf", background: "none", border: "none", padding: 0, cursor: "pointer" }}
+                          >
+                            Reenviar
+                          </button>
+                        </>
+                      ) : (
+                        <>Último acceso: {formatDate(u.last_sign_in_at)}</>
+                      )}
                     </p>
                   </div>
 

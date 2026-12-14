@@ -1,31 +1,15 @@
-import { createClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
+import { requireTrainerForClient } from "@/lib/auth/guards";
 
-import { isAdmin } from "@/lib/admin";
 
-function getAdminClient() {
-  return createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } }
-  );
-}
 
-async function verifyAdmin(request: NextRequest): Promise<boolean> {
-  const authHeader = request.headers.get("authorization");
-  if (!authHeader?.startsWith("Bearer ")) return false;
-  const token = authHeader.slice(7);
-  const { data } = await getAdminClient().auth.getUser(token);
-  return isAdmin(data.user?.email);
-}
 
 export async function GET(
   request: NextRequest,
   ctx: { params: Promise<{ userId: string }> }
 ) {
-  if (!(await verifyAdmin(request))) {
-    return NextResponse.json({ error: "No autorizado" }, { status: 403 });
-  }
+  const auth = await requireTrainerForClient(request, (await ctx.params).userId);
+  if (!auth.ok) return auth.response;
 
   try {
     const { userId } = await ctx.params;
@@ -33,8 +17,8 @@ export async function GET(
       return NextResponse.json({ error: "userId requerido" }, { status: 400 });
     }
 
-    const supabase = getAdminClient();
-    const [userRes, profileRes, entrenosRes, sesionesRes] = await Promise.all([
+    const supabase = auth.value.db;
+    const [userRes, profileRes, entrenosRes, sesionesRes, abiertaRes] = await Promise.all([
       supabase.auth.admin.getUserById(userId),
       supabase
         .from("user_profiles")
@@ -55,6 +39,15 @@ export async function GET(
         .eq("completada", true)
         .order("fecha", { ascending: false })
         .limit(5),
+      supabase
+        .from("sesiones")
+        .select("id, entreno_id, created_at")
+        .eq("user_id", userId)
+        .eq("origen", "admin")
+        .eq("completada", false)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
     ]);
 
     if (userRes.error || !userRes.data?.user) {
@@ -110,6 +103,9 @@ export async function GET(
       },
       entrenos,
       sesiones,
+      sesion_activa: abiertaRes.data
+        ? { sesion_id: abiertaRes.data.id, entreno_id: abiertaRes.data.entreno_id, desde: abiertaRes.data.created_at }
+        : null,
     });
   } catch (err: any) {
     return NextResponse.json({ error: err?.message ?? "Error desconocido" }, { status: 500 });

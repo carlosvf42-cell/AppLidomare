@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { createBrowserClient } from "@supabase/ssr";
 import EntrenoLive from "@/components/antifragil/EntrenoLive";
 
@@ -17,6 +17,9 @@ function getSupabase() {
 export default function EntrenoLivePage() {
   const router = useRouter();
   const rawParams = useParams();
+  const searchParams = useSearchParams();
+  const prefillRaw = searchParams.get("prefill");
+  const prefillSesionId = prefillRaw && /^[0-9a-f-]{36}$/i.test(prefillRaw) ? prefillRaw : null;
   const userId =
     typeof rawParams?.userId === "string"
       ? rawParams.userId
@@ -56,11 +59,13 @@ export default function EntrenoLivePage() {
 
   return (
     <EntrenoLive
+      key={`${userId}:${entrenoId}`}
       userId={userId}
       token={token}
       entrenoId={entrenoId}
       nombre={null}
       blocks={[]}
+      prefillSesionId={prefillSesionId}
     />
   );
 }

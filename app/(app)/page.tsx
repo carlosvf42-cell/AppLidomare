@@ -1,11 +1,12 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { isAdmin } from "@/lib/admin";
 import { createClient } from "@/lib/supabase/server";
 import GlassCard from "@/components/design/GlassCard";
 import Eyebrow from "@/components/design/Eyebrow";
 import PrimaryBtn from "@/components/design/PrimaryBtn";
 import { IconFlame, IconCheck, IconPlay } from "@/components/design/icons";
 import WellnessHomeCard from "@/components/health/WellnessHomeCard";
-import MonitorizacionCard from "@/components/health/MonitorizacionCard";
 import WorkloadChart from "@/components/health/WorkloadChart";
 import RegistroRapidoButton from "@/components/health/RegistroRapidoButton";
 
@@ -69,6 +70,7 @@ type RutinaActiva = { id: string; nombre: string; rutina_dias: RutinaDiaItem[] }
 export default async function HomePage() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
+  if (isAdmin(user?.email)) redirect("/admin/antifragil");
 
   // ── Dates ─────────────────────────────────────────────────────────────────
   const hoy     = new Date();
@@ -161,6 +163,30 @@ export default async function HomePage() {
           }}
           aria-hidden="true"
         />
+        <Link
+          href="/perfil"
+          aria-label="Mi perfil y cuenta"
+          className="absolute"
+          style={{
+            top: "calc(16px + env(safe-area-inset-top))",
+            right: 16,
+            width: 40,
+            height: 40,
+            borderRadius: 20,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "rgba(255,255,255,0.06)",
+            border: "0.5px solid rgba(255,255,255,0.18)",
+            backdropFilter: "blur(20px)",
+            WebkitBackdropFilter: "blur(20px)",
+          }}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="8" r="4" stroke="rgba(255,255,255,0.85)" strokeWidth="1.4" />
+            <path d="M4 20c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5" stroke="rgba(255,255,255,0.85)" strokeWidth="1.4" strokeLinecap="round" />
+          </svg>
+        </Link>
         <div className="absolute inset-x-0 bottom-0 px-5 pb-6">
           <h1
             className="font-light leading-tight tracking-tight"
@@ -244,8 +270,6 @@ export default async function HomePage() {
           </div>
         </GlassCard>
 
-        {/* ── Monitorización IA ── */}
-        <MonitorizacionCard />
 
         {/* ── Racha ── */}
         <GlassCard variant="light" style={{ padding: "16px 20px" }}>

@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { proxyDecision } from "@/lib/auth/routing";
 
 export async function proxy(request: NextRequest) {
   // Start with a plain pass-through response; we may replace it if cookies
@@ -27,7 +28,7 @@ export async function proxy(request: NextRequest) {
             supabaseResponse.cookies.set(name, value, options)
           );
           // Prevent CDN caching of responses that carry auth cookies.
-          Object.entries(headers).forEach(([key, value]) =>
+          Object.entries(headers ?? {}).forEach(([key, value]) =>
             supabaseResponse.headers.set(key, value)
           );
         },
@@ -41,27 +42,19 @@ export async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const { pathname } = request.nextUrl;
+  const { pathname, search } = request.nextUrl;
+  const decision = proxyDecision({
+    pathname,
+    search,
+    authed: !!user,
+    nextParam: request.nextUrl.searchParams.get("next"),
+  });
 
-  const isPublic =
-    pathname.startsWith("/login") ||
-    pathname.startsWith("/auth/callback") ||
-    pathname.startsWith("/auth/set-password") ||
-    pathname.startsWith("/auth/update-password") ||
-    pathname.startsWith("/citas/asesoramiento");
-
-  // Unauthenticated → send to /login (except public routes)
-  if (!user && !isPublic) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/login";
-    return NextResponse.redirect(url);
-  }
-
-  // Authenticated + on /login (but not /auth/*) → send home
-  if (user && pathname.startsWith("/login")) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/";
-    return NextResponse.redirect(url);
+  if (decision.action === "redirect") {
+    const redirectResponse = NextResponse.redirect(new URL(decision.to, request.url));
+    for (const cookie of supabaseResponse.cookies.getAll()) redirectResponse.cookies.set(cookie);
+    redirectResponse.headers.set("Cache-Control", "no-store");
+    return redirectResponse;
   }
 
   return supabaseResponse;

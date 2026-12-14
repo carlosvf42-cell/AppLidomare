@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState, useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { safeNextPath } from "@/lib/auth/links";
 
 function LoginForm() {
   const router = useRouter();
@@ -11,41 +12,39 @@ function LoginForm() {
   const linkExpired = searchParams.get("expired") === "1";
   const [phase, setPhase] = useState<"checking" | "form">("checking");
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   async function handleResetPassword() {
-    const email = prompt("Introduce tu email:");
+    const typed = (document.querySelector<HTMLInputElement>('input[name="email"]')?.value ?? "").trim();
+    const email = typed || prompt("Introduce tu email:")?.trim() || "";
     if (!email) return;
-    const supabase = createClient();
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: "https://app-lidomare.vercel.app/auth/callback?type=recovery",
-    });
-    if (error) {
-      alert("Error: " + error.message);
-    } else {
-      alert("Email enviado. Revisa tu bandeja de entrada y carpeta de spam.");
+    setError(null);
+    setInfo(null);
+    try {
+      const res = await fetch("/api/auth/recover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok) setInfo(j.message ?? "Si el email está registrado, recibirás un enlace.");
+      else setError(j.message ?? "No se pudo enviar el enlace. Inténtalo más tarde.");
+    } catch {
+      setError("No se pudo conectar. Comprueba tu conexión e inténtalo de nuevo.");
     }
   }
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.hash.slice(1));
-    const access_token  = params.get("access_token");
-    const refresh_token = params.get("refresh_token");
-    const type          = params.get("type");
-
-    if (access_token && refresh_token && type === "invite") {
-      const supabase = createClient();
-      supabase.auth
-        .setSession({ access_token, refresh_token })
-        .then(({ error }) => {
-          if (error) setPhase("form");
-          else router.replace("/auth/set-password");
-        });
+    // Enlaces antiguos de Supabase que acaban aquí con #access_token o
+    // #error=...: los resuelve /auth/confirm (conserva query y fragmento).
+    const hash = window.location.hash;
+    if (/(^|[#&])(access_token|error|error_code)=/.test(hash)) {
+      window.location.replace(`/auth/confirm${window.location.search}${hash}`);
       return;
     }
-
     setPhase("form");
-  }, [router]);
+  }, []);
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -56,10 +55,14 @@ function LoginForm() {
     setError(null);
     startTransition(async () => {
       const supabase = createClient();
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) { setError("Email o contraseña incorrectos."); return; }
-      router.push("/");
-      router.refresh();
+      try {
+        const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        if (error) { setError("No se pudo acceder. Comprueba tus datos o recupera tu contraseña."); return; }
+        router.replace(safeNextPath(searchParams.get("next")));
+        router.refresh();
+      } catch {
+        setError("No se pudo conectar. Comprueba tu conexión e inténtalo de nuevo.");
+      }
     });
   }
 
@@ -124,7 +127,7 @@ function LoginForm() {
         {/* ── Expired link ── */}
         {linkExpired && (
           <div style={{ color: "rgba(255,160,120,0.9)", fontSize: 11, letterSpacing: "0.1em", textAlign: "center" }}>
-            El enlace ha expirado. Solicita uno nuevo a tu administrador.
+            El enlace ha caducado o ya se usó. Si era una invitación, pide a tu entrenador que la reenvíe; si era para cambiar la contraseña, pulsa «Olvidé mi contraseña».
           </div>
         )}
 
@@ -182,8 +185,13 @@ function LoginForm() {
           </div>
 
           {error && (
-            <p style={{ fontSize: 11, color: "rgba(255,120,120,0.8)", textAlign: "center", letterSpacing: "0.05em" }}>
+            <p role="alert" style={{ fontSize: 11, color: "rgba(255,120,120,0.8)", textAlign: "center", letterSpacing: "0.05em" }}>
               {error}
+            </p>
+          )}
+          {info && (
+            <p role="status" style={{ fontSize: 11, color: "#2abfbf", textAlign: "center", letterSpacing: "0.05em", lineHeight: 1.5 }}>
+              {info}
             </p>
           )}
 

@@ -254,7 +254,10 @@ function HBars({ bars }: { bars: GrupoBar[] }) {
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
-export default function ProgresoSection() {
+function localDate(d: Date) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+
+export default function ProgresoSection({ userId, readOnly = false }: { userId?: string; readOnly?: boolean } = {}) {
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading]       = useState(true);
   const [metrics, setMetrics]       = useState<Metrics | null>(null);
   const [seriesEstaSemana, setSeriesEstaSemana] = useState<number>(0);
@@ -275,39 +278,49 @@ export default function ProgresoSection() {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
   // ── Carga inicial ──────────────────────────────────────────────────────────
-  useEffect(() => { loadAll(); }, []);
+  useEffect(() => {
+    setLoading(true);
+    setLoadError(null);
+    loadAll().catch(() => { setLoadError("No se pudieron cargar las estadísticas. Inténtalo de nuevo."); setLoading(false); });
+  }, [userId]);
 
   async function loadAll() {
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) { setLoading(false); return; }
+    if (!user) { setLoadError("Sesión no disponible."); setLoading(false); return; }
+    const targetId = userId ?? user.id;
 
     // IMPORTANTE: filtrar explícitamente por user_id. La RLS de admin
     // (admin ve todas las sesiones) bypassaría el filtro implícito de
     // user_sesiones para el usuario carlosvf42, devolviendo TODAS las
     // sesiones de TODOS los clientes y rompiendo los contadores.
-    const [sesRes, prsRes, segRes] = await Promise.all([
-      supabase.from("sesiones").select("id, fecha, completada, duracion_minutos").eq("user_id", user.id),
-      supabase.from("prs").select("ejercicio_id, peso_max, repeticiones, ejercicios(nombre, grupo_muscular)").eq("user_id", user.id),
-      supabase.from("ejercicios_seguidos").select("ejercicio_id, ejercicios(id, nombre, grupo_muscular)").eq("user_id", user.id),
+    const [prsRes, segRes] = await Promise.all([
+      supabase.from("prs").select("ejercicio_id, peso_max, repeticiones, ejercicios(nombre, grupo_muscular)").eq("user_id", targetId),
+      supabase.from("ejercicios_seguidos").select("ejercicio_id, ejercicios(id, nombre, grupo_muscular)").eq("user_id", targetId),
     ]);
 
-    const allSesiones  = (sesRes.data ?? []) as SesionRow[];
+    if (prsRes.error || segRes.error) throw new Error("Error de consulta de progreso");
+    const allSesiones: SesionRow[] = [];
+    for (let offset = 0; ; offset += 500) {
+      const page = await supabase.from("sesiones").select("id, fecha, completada, duracion_minutos").eq("user_id", targetId).order("id").range(offset, offset + 499);
+      if (page.error) throw page.error;
+      const rows = (page.data ?? []) as SesionRow[];
+      allSesiones.push(...rows);
+      if (rows.length < 500) break;
+    }
     const completedSes = allSesiones.filter((s) => s.completada);
-    const allIds       = allSesiones.map((s) => s.id);
-
-    const durs     = completedSes.filter((s) => s.duracion_minutos != null).map((s) => s.duracion_minutos as number);
+    const durs = completedSes.filter((s) => s.duracion_minutos != null).map((s) => s.duracion_minutos as number);
     const durMedia = durs.length ? Math.round(durs.reduce((a, b) => a + b, 0) / durs.length) : null;
-
-    // Series
-    let series: SerieRow[] = [];
-    if (allIds.length > 0) {
-      const { data } = await supabase
-        .from("series_realizadas")
-        .select("sesion_id, peso, repeticiones, completada, ejercicio_catalogo_id")
-        .in("sesion_id", allIds)
-        .eq("completada", true);
-      series = (data ?? []) as SerieRow[];
+    const series: SerieRow[] = [];
+    for (let offset = 0; ; offset += 500) {
+      const page = await supabase.from("series_realizadas")
+        .select("sesion_id, peso, repeticiones, completada, ejercicio_catalogo_id, sesiones!inner(user_id)")
+        .eq("sesiones.user_id", targetId).eq("completada", true)
+        .order("id").range(offset, offset + 499);
+      if (page.error) throw page.error;
+      const rows = (page.data ?? []) as SerieRow[];
+      series.push(...rows);
+      if (rows.length < 500) break;
     }
 
     // ── Series esta semana ───────────────────────────────────────────────
@@ -321,14 +334,8 @@ export default function ProgresoSection() {
     domingoSem.setDate(lunes.getDate() + 6);
     domingoSem.setHours(23, 59, 59, 999);
 
-    const { data: seriesEstaSemanaData } = await supabase
-      .from("series_realizadas")
-      .select("id, sesiones!inner(fecha, user_id)")
-      .eq("completada", true)
-      .eq("sesiones.user_id", user.id)
-      .gte("sesiones.fecha", lunes.toISOString().split("T")[0])
-      .lte("sesiones.fecha", domingoSem.toISOString().split("T")[0]);
-    setSeriesEstaSemana(seriesEstaSemanaData?.length ?? 0);
+    const weekIds = new Set(allSesiones.filter(s => s.fecha >= localDate(lunes) && s.fecha <= localDate(domingoSem)).map(s => s.id));
+    setSeriesEstaSemana(series.filter(s => weekIds.has(s.sesion_id)).length);
 
     // ── Metrics ──────────────────────────────────────────────────────────
     const volumenKg = series.reduce(
@@ -417,8 +424,8 @@ export default function ProgresoSection() {
     // ── Series por grupo muscular — solo SEMANA ACTUAL (lunes-domingo)
     // Reusa los `lunes` y `domingoSem` calculados arriba para "Series esta
     // semana". El conteo se reinicia cada lunes.
-    const lunesISO = lunes.toISOString().split("T")[0];
-    const domingoISO = domingoSem.toISOString().split("T")[0];
+    const lunesISO = localDate(lunes);
+    const domingoISO = localDate(domingoSem);
     const sesionesEstaSemanaIds = new Set(
       allSesiones.filter((s) => s.fecha >= lunesISO && s.fecha <= domingoISO).map((s) => s.id)
     );
@@ -449,6 +456,7 @@ export default function ProgresoSection() {
   // ── Gestionar panel ────────────────────────────────────────────────────────
 
   async function openGestionar() {
+    if (readOnly) return;
     setShowGestionar(true);
     if (catalogo.length > 0) return;
     setCatLoading(true);
@@ -462,6 +470,7 @@ export default function ProgresoSection() {
   }
 
   async function handleAdd(ej: EjBase) {
+    if (readOnly) return;
     if (seguidosIds.has(ej.id)) return;
     setActionLoading(ej.id);
     const supabase = createClient();
@@ -478,10 +487,15 @@ export default function ProgresoSection() {
   }
 
   async function handleRemove(ejercicioId: string) {
+    if (readOnly) return;
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
     setActionLoading(ejercicioId);
-    const { error } = await createClient()
+    const { error } = await supabase
       .from("ejercicios_seguidos")
       .delete()
+      .eq("user_id", user.id)
       .eq("ejercicio_id", ejercicioId);
     if (!error) {
       setSeguidosIds((prev) => { const next = new Set(prev); next.delete(ejercicioId); return next; });
@@ -515,6 +529,8 @@ export default function ProgresoSection() {
     );
   }
 
+  if (loadError) return <p className="px-4 py-4 text-sm text-red-300" role="alert">{loadError} <button type="button" onClick={() => { setLoading(true); setLoadError(null); loadAll().catch(() => { setLoadError("No se pudieron cargar las estadísticas."); setLoading(false); }); }}>Reintentar</button></p>;
+
   const adherencia = metrics && metrics.total > 0 ? Math.round((metrics.completadas / metrics.total) * 100) : 0;
   const MESES = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
   const now = new Date();
@@ -526,7 +542,7 @@ export default function ProgresoSection() {
       {/* ── Header ── */}
       <div className="flex items-center gap-3 pt-2">
         <div className="h-px flex-1" style={{ background: "rgba(255,255,255,0.07)" }} />
-        <p className="text-[9px] tracking-[0.25em] uppercase" style={{ color: "var(--accent)" }}>Mi Progreso</p>
+        <p className="text-[9px] tracking-[0.25em] uppercase" style={{ color: "var(--accent)" }}>{readOnly ? "Progreso del cliente" : "Mi Progreso"}</p>
         <div className="h-px flex-1" style={{ background: "rgba(255,255,255,0.07)" }} />
       </div>
 
@@ -544,18 +560,19 @@ export default function ProgresoSection() {
             <Card><MetricCell value={String(metrics?.completadas ?? 0)} label="Entrenamientos" /></Card>
             <Card><MetricCell value={String(seriesEstaSemana)} label="Series esta semana" /></Card>
             <Card><MetricCell value={`${adherencia}%`} label="Adherencia" /></Card>
+            <Card><MetricCell value={`${(metrics?.volumenKg ?? 0).toLocaleString("es-ES")} kg`} label="Volumen acumulado" /></Card>
             <Card><MetricCell value={metrics?.durMedia != null ? `${metrics.durMedia} min` : "—"} label="Duración media" /></Card>
           </div>
         )}
       </div>
 
       {/* ── Carga de entrenamiento ── */}
-      <WorkloadChart />
+      <WorkloadChart userId={userId} />
 
       {/* ── Wellness ── */}
       <div>
         <SectionLabel>Wellness</SectionLabel>
-        <WellnessChart />
+        <WellnessChart userId={userId} />
       </div>
 
       {/* ── 2. Volumen semanal ── */}
@@ -608,6 +625,7 @@ export default function ProgresoSection() {
           <button
             type="button"
             onClick={openGestionar}
+            hidden={readOnly}
             className="text-[10px] flex items-center gap-1 transition-colors"
             style={{ color: "rgba(255,255,255,0.35)" }}
           >
@@ -652,6 +670,7 @@ export default function ProgresoSection() {
               <button
                 type="button"
                 onClick={openGestionar}
+            hidden={readOnly}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors"
                 style={{ background: "rgba(42,191,191,0.12)", color: "#2abfbf", border: "0.5px solid rgba(42,191,191,0.3)" }}
               >
@@ -738,7 +757,7 @@ export default function ProgresoSection() {
       </div>
 
       {/* ── Panel gestionar seguimiento ── */}
-      {showGestionar && (
+      {showGestionar && !readOnly && (
         <div
           className="fixed inset-0 z-[100] flex items-end justify-center"
           style={{ background: "rgba(0,0,0,0.75)" }}

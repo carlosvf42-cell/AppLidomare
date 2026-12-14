@@ -1,33 +1,19 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
+import { requireTrainerForClient } from "@/lib/auth/guards";
 
-import { isAdmin } from "@/lib/admin";
 
-function getAdminClient(): SupabaseClient {
-  return createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } }
-  );
-}
 
-async function verifyAdmin(request: NextRequest): Promise<boolean> {
-  const authHeader = request.headers.get("authorization");
-  if (!authHeader?.startsWith("Bearer ")) return false;
-  const token = authHeader.slice(7);
-  const { data } = await getAdminClient().auth.getUser(token);
-  return isAdmin(data.user?.email);
-}
 
 export async function POST(
   request: NextRequest,
   ctx: { params: Promise<{ userId: string; entrenoId: string; bloqueId: string }> }
 ) {
-  if (!(await verifyAdmin(request))) return NextResponse.json({ error: "No autorizado" }, { status: 403 });
+  const auth = await requireTrainerForClient(request, (await ctx.params).userId);
+  if (!auth.ok) return auth.response;
   try {
     const { userId, entrenoId, bloqueId } = await ctx.params;
     const body = await request.json();
-    const supabase = getAdminClient();
+    const supabase = auth.value.db;
 
     const { data: bloque } = await supabase
       .from("bloques_funcional")
