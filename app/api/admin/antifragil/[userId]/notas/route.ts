@@ -8,7 +8,7 @@ import { isUuid, requireTrainerForClient } from "@/lib/auth/guards";
 type DbError = { code?: string; message?: string } | null;
 const missingTable = (e: DbError) => !!e && (e.code === "42P01" || e.code === "PGRST205" || /notas_entrenador/.test(e.message ?? ""));
 const pending = () =>
-  NextResponse.json({ error: "Las notas privadas requieren aplicar la migración 20261214120000_notas_entrenador." }, { status: 503 });
+  NextResponse.json({ error: "Las notas privadas todavía no están activadas (ver docs/migraciones-pendientes)." }, { status: 503 });
 
 export async function GET(request: NextRequest, ctx: { params: Promise<{ userId: string }> }) {
   const { userId } = await ctx.params;

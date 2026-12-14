@@ -80,7 +80,7 @@ export default function TrainerNotes({ userId, getToken }: { userId: string; get
   if (estado === "no-disponible") {
     return (
       <p className="text-xs px-1" style={{ color: "rgba(255,255,255,0.45)", fontFamily: FONT, lineHeight: 1.5 }}>
-        Las notas privadas se activan cuando se aplique la migración <code>notas_entrenador</code>.
+        Las notas privadas todavía no están activadas en el servidor.
       </p>
     );
   }

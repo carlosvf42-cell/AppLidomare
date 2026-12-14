@@ -24,7 +24,6 @@ const app = spawn("npx", ["next", "start", "-p", String(PORT)], {
     NEXT_PUBLIC_SITE_URL: BASE,
     RESEND_API_KEY: "",
     NEXT_TELEMETRY_DISABLED: "1",
-    MCP_ENABLED: process.env.MCP_ENABLED ?? "",
   },
   stdio: ["ignore", "pipe", "pipe"],
 });

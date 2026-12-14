@@ -4,7 +4,7 @@
 -- Modelo de acceso: RLS activado y SIN políticas → anon/authenticated no
 -- pueden leer ni escribir (ni siquiera el propio cliente). Solo el servidor
 -- con service_role, después de requireTrainerForClient(), accede a la tabla.
--- Nunca se expone al cliente ni al servidor MCP.
+-- Nunca se expone al cliente.
 
 create table if not exists public.notas_entrenador (
   id uuid primary key default gen_random_uuid(),
