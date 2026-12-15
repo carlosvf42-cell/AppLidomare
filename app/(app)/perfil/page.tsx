@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
 import GlassCard from "@/components/design/GlassCard";
 import { IconArrow } from "@/components/design/icons";
+import ConectarIA from "@/components/ConectarIA";
 
 
 type HealthEstado = "ok" | "caution" | "danger";
@@ -189,6 +190,10 @@ export default function PerfilPage() {
             </div>
           </GlassCard>
         </Link>
+      </div>
+
+      <div className="mx-4 mb-6">
+        <ConectarIA />
       </div>
     </div>
   );

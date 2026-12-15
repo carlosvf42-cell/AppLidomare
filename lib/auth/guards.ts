@@ -8,6 +8,7 @@ import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isAdmin } from "@/lib/admin";
 import { createAnonServerClient, createServiceClient } from "@/lib/supabase/admin";
+import { isMcpCredential } from "@/lib/mcp/oauth/util";
 
 export type Role = "trainer" | "client";
 export type AuthedUser = { id: string; email: string | null; role: Role };
@@ -36,13 +37,33 @@ export function deny(status: 400 | 401 | 403 | 404 | 409, error: string): { ok: 
   return { ok: false, response: NextResponse.json({ error }, { status, headers: { "Cache-Control": "no-store" } }) };
 }
 
-/** Valida el access token con GoTrue (firma, caducidad y sesión vigente). */
+/**
+ * ¿Es un JWT emitido a una aplicación OAuth de Supabase? Lleva `client_id`.
+ * Hoy el MCP no usa el servidor OAuth de Supabase; se mantiene por si algún
+ * día se activa. Se lee DESPUÉS de que GoTrue haya validado el token.
+ */
+export function esTokenDeAsistente(token: string): boolean {
+  try {
+    const payload = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"));
+    return typeof payload?.client_id === "string" && payload.client_id !== "";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Valida el access token con GoTrue (firma, caducidad y sesión vigente).
+ * Las credenciales de asistentes solo sirven para /api/mcp: aquí se
+ * rechazan. Las del MCP (lmat_…) ni siquiera se envían a GoTrue.
+ */
 export async function requireUser(request: Request): Promise<Guard<AuthedUser>> {
   const token = bearerToken(request);
   if (!token) return deny(401, "No autenticado");
+  if (isMcpCredential(token)) return deny(401, "Las credenciales de asistentes solo sirven para el MCP");
   try {
     const { data, error } = await createAnonServerClient().auth.getUser(token);
     if (error || !data?.user) return deny(401, "Sesión no válida o caducada");
+    if (esTokenDeAsistente(token)) return deny(403, "Los tokens de asistentes solo sirven para el MCP");
     const email = data.user.email ?? null;
     return { ok: true, value: { id: data.user.id, email, role: roleOf(email) } };
   } catch {

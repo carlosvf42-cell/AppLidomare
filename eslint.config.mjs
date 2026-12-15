@@ -14,7 +14,7 @@ export default defineConfig([
     },
   },
   {
-    files: ["lib/auth/**", "lib/stats/**", "lib/antifragil/**", "tests/**"],
+    files: ["lib/auth/**", "lib/mcp/**", "lib/stats/**", "lib/antifragil/**", "tests/**"],
     rules: {
       "@typescript-eslint/no-explicit-any": "error",
       "react-hooks/set-state-in-effect": "error",

@@ -23,3 +23,12 @@ Cómo aplicarla:
 ## 20261215100000_get_acwr_solo_propio.sql
 
 Corrección de seguridad: `get_acwr` solo devuelve datos de quien la llama. No toca datos. Tiene reversión exacta (`…reversion.sql`). Procedimiento completo con copia de seguridad, auditoría, verificación y reversión en [`docs/seguridad/get_acwr.md`](../seguridad/get_acwr.md).
+
+## 20261215110000_mcp_oauth_propio.sql
+
+MCP para asistentes de IA (ChatGPT, Claude), de solo lectura. Crea el esquema privado `lidomare_mcp` y las funciones `public.mcp_*`, que solo puede ejecutar `service_role`.
+
+- No toca tablas ni datos existentes, ni Auth, ni las claves JWT.
+- Sin filas en `lidomare_mcp.accesos` nadie puede conectar nada.
+- Reversión: `20261215110000_mcp_oauth_propio.reversion.sql`. Borra solo lo que crea esta migración.
+- El procedimiento completo está en [`docs/mcp.md`](../mcp.md), en la sección «Activación del piloto».

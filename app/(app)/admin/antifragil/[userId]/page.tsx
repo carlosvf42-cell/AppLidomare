@@ -7,6 +7,7 @@ import { createBrowserClient } from "@supabase/ssr";
 import IniciarSesion from "@/components/antifragil/IniciarSesion";
 import TrainingStats from "@/components/antifragil/TrainingStats";
 import TrainerNotes from "@/components/antifragil/TrainerNotes";
+import AccesoMcp from "@/components/antifragil/AccesoMcp";
 
 import { isAdmin } from "@/lib/admin";
 import { loadLiveActive, loadLiveDraft, type LiveActive } from "@/lib/liveDraft";
@@ -971,6 +972,9 @@ export default function ClienteDetailPage() {
           <p className="mb-3 px-1" style={EYEBROW}>Notas privadas</p>
           <TrainerNotes userId={data.user.id} getToken={getToken} />
         </section>
+
+        {/* Acceso de asistentes IA (MCP, solo lectura) */}
+        <AccesoMcp userId={data.user.id} getToken={getToken} />
         </>}
       </div>
     </div>

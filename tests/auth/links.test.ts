@@ -77,7 +77,7 @@ describe("proxyDecision", () => {
     expect(d("/login", true, "", "/admin/antifragil")).toEqual({ action: "redirect", to: "/admin/antifragil" });
   });
   it("rutas públicas", () => {
-    for (const p of ["/login", "/auth/confirm", "/auth/set-password", "/auth/update-password", "/citas/asesoramiento"]) {
+    for (const p of ["/login", "/auth/confirm", "/auth/set-password", "/auth/update-password", "/citas/asesoramiento", "/.well-known/oauth-protected-resource"]) {
       expect(d(p, false)).toEqual({ action: "next" });
     }
   });

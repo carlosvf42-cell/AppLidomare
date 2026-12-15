@@ -6,6 +6,7 @@ export function isPublicPath(pathname: string): boolean {
     pathname === "/login" ||
     pathname.startsWith("/login/") ||
     pathname.startsWith("/auth/") ||
+    pathname.startsWith("/.well-known/") ||
     pathname.startsWith("/citas/asesoramiento")
   );
 }
