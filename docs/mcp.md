@@ -1,250 +1,224 @@
-# MCP privado de entrenamientos (solo lectura)
+# MCP de Lidomare: tus entrenamientos en ChatGPT y Claude
 
-**Estado: implementado y desactivado.** No se ha aplicado ninguna migración, no hay ningún usuario habilitado y el servidor OAuth de Supabase no está activado en producción. No se activa en producción hasta validar todo en staging (ver *Activación*).
+Cada cliente puede conectar su propio asistente (ChatGPT o Claude) para hacerle preguntas sobre sus entrenamientos. El asistente **solo puede leer los datos de ese cliente** y nunca puede modificar nada.
 
----
+> **Estado:** implementado y probado con datos ficticios, pero **no activado**. Sin la migración y sin las variables de entorno, todo responde 404 y no se ve nada en la app. Falta la validación con ChatGPT y Claude reales (ver «Activación del piloto»).
 
-## Guía rápida para el cliente
+## 1. Cómo funciona
 
-Antes de nada, tu entrenador tiene que habilitarte el acceso. Sin eso, la pantalla de autorización no te deja continuar.
+```
+ChatGPT / Claude ──(1) descubre──▶ /.well-known/oauth-protected-resource/api/mcp
+                 ──(2) se registra (DCR o CIMD)──▶ /api/oauth/register
+                 ──(3) abre en el navegador──▶ /oauth/authorize  ← el usuario inicia sesión en Lido Mare y pulsa «Permitir»
+                 ──(4) canjea el código (PKCE)──▶ /api/oauth/token  → lmat_… (1 h) + lmrt_… (30 días, rota)
+                 ──(5) usa las herramientas──▶ /api/mcp  (Bearer lmat_…)
+```
 
-### Conectar Claude
+- **La app es su propio servidor OAuth 2.1.** No se usa el servidor OAuth de Supabase, no se activa nada de forma global y no se tocan las claves JWT.
+- **Las credenciales del MCP son cadenas aleatorias opacas de 256 bits** (`lmat_`, `lmrt_`), no JWT. En la base de datos solo se guarda su SHA-256.
+- **Supabase las rechaza siempre**, porque PostgREST, Auth y Storage solo aceptan JWT firmados por el proyecto.
+- **Las rutas de la app también las rechazan.** `requireUser` las descarta antes de enviarlas a ningún sitio.
+- **El estado OAuth vive en un esquema privado** (`lidomare_mcp`) que la API REST de Supabase no expone. Se gestiona con funciones `public.mcp_*` que solo puede ejecutar `service_role`, es decir, el servidor de la app. Cada paso delicado es atómico en Postgres: canjear un código, rotar un refresh token y revocar.
 
-Funciona con cualquier plan, incluido Free (un conector personalizado).
+### Barreras en cada petición a `/api/mcp`
 
-1. Entra en claude.ai → **Ajustes → Conectores → Añadir conector personalizado**.
-2. Rellena los dos campos:
-   - Nombre: `Lido Mare`
-   - URL: `https://<dominio-de-la-app>/api/mcp`
-3. Pulsa **Conectar**. Se abre Lido Mare:
-   - si no has iniciado sesión, inicia sesión con tu cuenta de siempre;
-   - verás qué podrá ver el asistente; pulsa **Permitir**.
-4. Pregunta, por ejemplo: «¿Cuáles son mis récords en press banca?»
+1. **Token de acceso vigente.** Debe existir, no estar caducado (1 h) ni revocado, y estar emitido para este recurso.
+2. **Conexión no revocada**, ni por el usuario ni por el entrenador.
+3. **Acceso del usuario habilitado y no caducado**, en `lidomare_mcp.accesos`.
+4. **Usuario incluido en el piloto** (`MCP_PILOT_USER_IDS`).
+5. **Los datos salen solo del usuario del token.**
+   - Las herramientas no aceptan identificadores de personas (`additionalProperties: false`).
+   - Todas las consultas filtran por el usuario del token.
+   - El detalle de una sesión solo se lee si esa sesión es suya.
+6. **Solo lectura.** No existe ninguna herramienta de escritura y todas se anuncian con `readOnlyHint: true`.
 
-### Conectar ChatGPT
+### Protección del flujo OAuth
 
-Ahora mismo solo es posible en planes Business, Enterprise o Edu, y solo desde la web. Lo configura un administrador del espacio de trabajo.
+- **PKCE S256 obligatorio.** Cada código es de un solo uso y caduca en 5 minutos. Reutilizar un código revoca la conexión que creó.
+- **Retornos (`redirect_uri`) en una lista cerrada:**
+  - Claude: `https://claude.ai/api/mcp/auth_callback` y `https://claude.com/api/mcp/auth_callback`;
+  - ChatGPT: `https://chatgpt.com/connector_platform_oauth_redirect` y `https://chatgpt.com/connector/oauth/{id}`.
 
-1. chatgpt.com → **Plugins → + → Añadir servidor MCP personalizado**.
-2. Pon la URL `https://<dominio-de-la-app>/api/mcp` y elige autenticación OAuth.
-3. Sigue los mismos pasos 3 y 4 que en Claude.
+  Un retorno que no está en la lista se rechaza al registrarse y al autorizar, y nunca se redirige a él.
+- **El nombre que ve el usuario («Claude», «ChatGPT») se deduce del retorno verificado**, no de lo que el cliente dice de sí mismo.
+- **CIMD (client_id por URL):** solo se descargan documentos de `claude.ai`, `claude.com` y `chatgpt.com`, sin seguir redirecciones, con un límite de 5 s y 16 KB.
+- **La respuesta de autorización incluye `iss`** (RFC 9207). `resource` (RFC 8707) se comprueba al autorizar y al canjear.
+- **Rotación de refresh tokens.** Un refresh token reutilizado pasados 2 minutos revoca la conexión entera; dentro de esos 2 minutos (reintentos de red) solo se rechaza.
+- **La pantalla de autorización** exige la sesión de la app y no se puede incrustar en otra web (`X-Frame-Options: DENY`). La decisión se envía con la sesión en la cabecera, no en cookies, así que no hay riesgo de CSRF.
 
-### Desconectar
+## 2. Qué puede consultar el asistente
 
-Cualquiera de estas opciones corta el acceso al momento:
-- En la app: **Perfil → Asistentes conectados → Desconectar**. Se puede reconectar cuando quieras.
-- Pedírselo a tu entrenador (revocación total).
-- Quitar el conector en Claude o ChatGPT. Ojo: eso solo lo borra del asistente; para cortarlo también en Lido Mare, usa la primera opción.
-
-### Qué puede ver el asistente
-
-- **Sí:** tus sesiones completadas, series, récords, volumen y progreso.
-- **Nunca:**
-  - comentarios de sesión, notas del entrenador ni datos de salud;
-  - datos de otras personas;
-  - nada que permita modificar o borrar.
-
-## Guía para el entrenador
-
-En la ficha del cliente → **Asistente de IA (solo lectura)**:
-- **Habilitar 90 días / Renovar 90 días.** Permite que ese cliente conecte su asistente. Se renueva conservando los asistentes que ya haya aprobado.
-- **Revocar ya.** Desactiva el acceso y olvida todos sus asistentes; los tokens dejan de leer datos en la siguiente petición. Si después se vuelve a habilitar, el cliente tiene que desconectar y volver a conectar su asistente.
-
-Para dar acceso a otro cliente basta con repetir el proceso: no hay nada específico de ninguna persona.
-
----
-
-## Herramientas
-
-Todas son de solo lectura y llevan `readOnlyHint: true`, `destructiveHint: false` y `openWorldHint: false`.
-
-| Herramienta | Qué devuelve |
+| Herramienta | Para preguntas como… |
 |---|---|
-| `listar_sesiones` | Sesiones completadas (fecha, duración, RPE) con sus series. Filtros: `desde`, `hasta`, `limite`. |
-| `records_personales` | Mejor serie por ejercicio y 1RM **estimado** (Epley). Filtros: `ejercicio`, `desde`, `hasta`. |
-| `volumen` | Volumen, series y sesiones por semana o mes, y distribución muscular. |
-| `progreso_ejercicio` | Evolución por sesión de un ejercicio. Parámetro obligatorio: `ejercicio`. |
-| `buscar_ejercicios` | Ejercicios entrenados, con número de series y última fecha. |
+| `resumen_entrenamiento` | «¿Cómo voy?», «¿qué grupos musculares he entrenado menos?» |
+| `listar_sesiones` | «¿Qué he entrenado este mes?» |
+| `detalle_sesion` | «¿Qué hice en mi último entrenamiento?» (fuerza, cardio y funcional) |
+| `records_personales` | «¿Cuál es mi récord en press banca?» (1RM siempre marcado como estimado) |
+| `progreso_ejercicio` | «¿Cuánto he mejorado en sentadilla en 3 meses?», «¿cómo evoluciona mi fuerza?» |
+| `volumen` | «¿Cuántas series de pecho he hecho esta semana?» |
+| `comparar_periodos` | «Compara este mes con el anterior» |
+| `buscar_ejercicios` | «¿Qué ejercicios he hecho?» |
 
-Ninguna herramienta acepta `user_id`, email ni otro identificador de persona. Un parámetro no declarado se rechaza con `-32602`.
+Cada resultado incluye `fecha_hoy` para que el asistente interprete bien «esta semana» o «hace 3 meses».
 
-## Arquitectura
+**Nunca se leen:**
+- comentarios de las sesiones;
+- notas privadas del entrenador;
+- datos de salud (wellness, valoraciones);
+- perfil;
+- datos de otras personas.
 
-```
-Asistente ──DCR + OAuth 2.1 + PKCE──> Supabase Auth (servidor OAuth, beta)
-   │                                        │ pantalla de consentimiento: /oauth/consent (esta app)
-   │                                        │   → /api/oauth/acceso y /api/oauth/autorizar (servidor)
-   │ Bearer <token: sub, client_id, session_id>
-   ▼
-/api/mcp ──RPC con el MISMO token──> PostgREST ──> Postgres (RLS + barreras MCP)
-```
+## 3. En la app
 
-### Capas de seguridad
+- **Perfil → «Conectar con IA»**, visible solo para los usuarios del piloto con acceso habilitado. Incluye:
+  - la dirección que hay que pegar, con un botón «Copiar»;
+  - los pasos para Claude y para ChatGPT;
+  - los asistentes conectados, con la fecha de conexión y de último uso;
+  - los botones «Desconectar» y «Desconectar todos», que funcionan al instante.
+- **Ficha del cliente (entrenador) → «Asistente de IA».** Permite habilitar el acceso 90 días o revocarlo. Revocar desconecta todos los asistentes del cliente.
+  - Solo se puede habilitar a quien está en `MCP_PILOT_USER_IDS`.
+  - Solo aparece en clientes Antifrágil del piloto.
+- **Al resto de clientes no les cambia nada:** no ven ninguna sección nueva.
 
-Cada capa funciona por sí sola, sin depender de las demás.
+## 4. Pruebas (sin datos reales)
 
-1. **Consentimiento decidido en servidor** (`lib/mcp/consent.ts`). Solo se aprueba si se cumple todo esto:
-   - el `redirect_uri` va a un host de `MCP_ALLOWED_REDIRECT_HOSTS` (https; http solo en localhost listado);
-   - la solicitud pertenece a quien la aprueba;
-   - el usuario tiene acceso vigente;
-   - quien aprueba usa la sesión de la app, no un token de asistente.
-
-   Al aprobar, ese `client_id` se vincula **solo a esa cuenta** en `mcp_access.allowed_client_ids`. Denegar siempre es posible.
-2. **Verificación del token en `/api/mcp`** (`lib/mcp/token.ts`):
-   - firma contra el JWKS, solo ES256 o RS256;
-   - `iss`, `aud = authenticated`, `exp`;
-   - `role`, `sub` (UUID) y presencia de `client_id`.
-
-   Después, `auth.getUser` confirma que la sesión sigue viva. En modo estático, `client_id` también tiene que estar en `MCP_ALLOWED_CLIENT_IDS`.
-3. **Base de datos** (`docs/migraciones-pendientes/20261214130000_mcp_solo_lectura.sql`):
-   - **`mcp_access_ok()`**: exige fila habilitada, no revocada y no caducada; scope `training:read`; el `client_id` del token en la lista de **ese** usuario; y que la **sesión OAuth siga existiendo** en `auth.sessions`. Así, desconectar desde el perfil corta también el acceso directo a la API, sin esperar a que caduque el token.
-   - **Lecturas**: solo con `mcp_mis_sesiones` y `mcp_mis_series` (SECURITY INVOKER, RLS del propio usuario, sin comentarios).
-   - **Políticas RESTRICTIVAS** en todas las tablas de `public` y en `storage.objects`: un token con `client_id` no lee ni escribe nada directamente.
-   - **`mcp_pre_request()`** (`pgrst.db_pre_request`): un token con `client_id` solo puede llamar a `/rpc/mcp_access_ok`, `/rpc/mcp_mis_sesiones` y `/rpc/mcp_mis_series`. Cualquier otra ruta de la API, incluidas funciones `SECURITY DEFINER` como `get_acwr` y vistas sin `security_invoker`, responde 403.
-4. **Rutas de la app** (`requireUser` en `lib/auth/guards.ts`): un token con `client_id` recibe 403 en cualquier `/api/*` que no sea `/api/mcp`. Es necesario porque varias rutas usan service role y saltarían las barreras de la base de datos.
-5. **Transporte**:
-   - Streamable HTTP sin estado y respuestas JSON;
-   - protocolo 2025-11-25, 2025-06-18 y 2025-03-26;
-   - `Origin` validado;
-   - 64 KB por petición y 60 peticiones/min por usuario.
-6. **Interruptor**: si `MCP_ENABLED` no es `true`, o no hay ningún asistente admitido configurado, `/api/mcp`, los metadatos y el consentimiento responden 404.
-
-### Registro dinámico (DCR) o clientes estáticos
-
-| | DCR (recomendado) | Estático |
+| Prueba | Qué cubre | Resultado |
 |---|---|---|
-| Configuración | `MCP_ALLOWED_REDIRECT_HOSTS=claude.ai,chatgpt.com` y DCR activado en Supabase | `MCP_ALLOWED_CLIENT_IDS=<uuid>,…`, con los clientes creados a mano en Supabase |
-| Claude | ✔ (Claude registra un cliente nuevo en cada conexión) | ✔ con «Your own OAuth client» (cliente público) |
-| ChatGPT | ✔ (un cliente por conector) | ✔ con la URI `https://chatgpt.com/connector/oauth/<id>` copiada del conector |
-| Riesgo | Cualquiera puede registrar clientes, pero solo se aprueban los que vuelven a un host admitido, y cada uno queda atado a una cuenta | Ninguno extra; más trabajo manual |
+| `tests/mcp/sql.test.ts` | Migración real en Postgres (PGlite): permisos (anon y authenticated no ejecutan nada, RLS sin políticas), código de un solo uso, PKCE, rotación y reutilización, revocación, caducidad, aislamiento, reversión | 19/19 |
+| `tests/mcp/oauth.test.ts` | Metadatos RFC 9728 y 8414, DCR, lista de retornos, validación de la autorización (sin redirecciones abiertas), endpoint de token (form y JSON, Basic, errores `invalid_grant`), revocación RFC 7009, CIMD (host no admitido no se descarga) | 22/22 |
+| `tests/mcp/server.test.ts` | `/api/mcp` con tokens emitidos por el flujo real: 401/403/404/429/503, protocolo, aislamiento entre A y B en todas las herramientas, ausencia de comentarios, notas y salud, no escritura, y las preguntas de ejemplo | 21/21 |
+| `tests/mcp/tokens-app.test.ts` | Credenciales del MCP en las rutas de la app (401 sin llegar a Supabase), «Conectar con IA» solo para el piloto, desconectar solo lo propio, habilitar y revocar del entrenador | 11/11 |
+| `tests/e2e/mcp-e2e.mjs` | `next start` (build de producción) con el **SDK oficial de MCP** como cliente independiente: descubrimiento, DCR, PKCE, consentimiento, herramientas, recorrido estilo ChatGPT, aislamiento, escritura imposible, renovación, desconexión, piloto, revocación del entrenador | 10/10 |
+| `tests/e2e/smoke.mjs` | La app con el MCP **apagado**: todo lo del MCP responde 404 y no se ve nada; el resto de recorridos sin cambios | 28/28 |
 
-Supabase no admite CIMD (el `client_id` debe ser un UUID), así que Claude y ChatGPT recurren a DCR.
+**Las pruebas detectan fallos reales.** Se rompió a propósito cada barrera, una cada vez, y en los 14 casos alguna prueba falla:
+- piloto, recurso, retornos, PKCE, rotación, revocación y permisos de `anon`;
+- token aceptado en la app, datos de otro usuario, comentario expuesto, CIMD de cualquier host y sección visible fuera del piloto.
 
-### Claves JWT asimétricas
+**Esto NO valida la conexión real con ChatGPT y Claude.** Esa validación es el paso 7 del procedimiento.
 
-- **El MCP las exige.** Valida contra el JWKS y rechaza HS256 a propósito.
-- **La app no se ve afectada.** Valida las sesiones con `auth.getUser`, no localmente, y funciona igual con cualquier tipo de clave.
-- **Cómo migrar** (Supabase → JWT Keys):
-  1. «Migrate JWT secret».
-  2. «Rotate keys» a ES256.
-  3. Esperar al menos 1 h 15 min.
-  4. Solo entonces revocar el secreto antiguo.
+## 5. Activación del piloto (requiere aprobación)
 
-  Los tokens HS256 vigentes siguen aceptándose hasta revocarlo.
-- **No se han tocado las claves de producción.**
+Lo hacen Carlos o Machaca, por orden. Cada paso se puede deshacer.
 
-## Auditoría previa (obligatoria antes de activar)
+**0. Antes de empezar.** Conviene aplicar primero la corrección de `get_acwr`: rama `fix/seguridad-get-acwr`, `docs/seguridad/get_acwr.md`. Es independiente del MCP.
 
-1. Ejecuta `docs/mcp/auditoria-seguridad.sql`. Es de solo lectura y devuelve un JSON con:
-   - tablas con su RLS y grants;
-   - políticas, funciones (y su definición si son `SECURITY DEFINER`) y vistas;
-   - buckets de Storage;
-   - pre-request de `authenticator`;
-   - acceso a `auth.sessions`.
-2. **`get_acwr`.** La app la llama desde el navegador con `p_user_id`. Si resulta ser `SECURITY DEFINER` sin comprobar `auth.uid()`, **ya es hoy un riesgo en producción**, con o sin MCP: cualquier usuario autenticado podría leer la carga de otro. Para corregirlo:
-   - haz una copia de seguridad;
-   - aplica `docs/migraciones-pendientes/20261214140000_get_acwr_seguro.sql`, que la pasa a `SECURITY INVOKER` y la retira de `anon`;
-   - comprueba que el gráfico de carga sigue funcionando.
-3. **Edge Functions.** Una función que acepte cualquier JWT de usuario también aceptaría un token de asistente, porque las barreras de Postgres no la cubren. Revisa cada una y rechaza tokens con `client_id`.
-4. **`auth.sessions`.** Confirma en la auditoría que `postgres` puede leerla. Si no, la migración falla al crear `mcp_access_ok`: falla de forma segura y no se aplica nada.
+**1. Copia de seguridad.** En Supabase («LidoMare App») → Database → Backups, comprueba que hay una copia de hoy o de ayer. Con PITR, anota la hora.
 
-## Pruebas
+**2. Migración.** En el SQL Editor, ejecuta `docs/migraciones-pendientes/20261215110000_mcp_oauth_propio.sql`. Después comprueba que nadie más que el servidor puede usarla. Debe devolver `0`:
 
-```bash
-npm test                 # unitarias + PGlite con las migraciones reales (tests/mcp/*)
-NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321 npm run build
-npm run test:e2e         # recorridos de la app
-npm run test:e2e:mcp     # conformidad OAuth/MCP extremo a extremo
+```sql
+select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+where ((n.nspname = 'public' and p.proname like 'mcp\_%') or n.nspname = 'lidomare_mcp')
+  and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'));
 ```
 
-`test:e2e:mcp` hace lo mismo que Claude o ChatGPT. Lo ejecuta contra un Supabase simulado que reproduce GoTrue OAuth 2.1 y PostgREST sobre PGlite, con tokens ES256 y las migraciones reales, y contra `next start`. Recorre estos pasos:
-- 401 y metadatos del recurso;
-- metadatos del servidor de autorización (emisor exacto, S256, DCR);
-- registro dinámico;
-- PKCE (un verificador incorrecto falla);
-- consentimiento y token;
-- `initialize`, `tools/list` y `tools/call`;
-- el cliente B sin acceso, y A intentando aprobar la solicitud de B;
-- un token de asistente intentando aprobar;
-- la API de Supabase directa con el token (tablas, `get_acwr`, PATCH → 403);
-- que la app normal no se ve afectada;
-- tokens manipulados;
-- revocación desde el perfil: el MCP, la API directa y el refresh se cortan al instante.
+**3. Tu id de usuario.** En el SQL Editor, con tu propio correo:
 
-Se comprobó que la prueba detecta fallos reales, con dos sabotajes:
-- quitar la pre-request: falla la comprobación de la API directa;
-- quitar la comprobación de sesión: falla la de revocación.
+```sql
+select id from auth.users where email = 'TU-CORREO';
+```
 
-**Contra staging** (nunca producción; el script se niega a usar el proyecto de producción), define estas variables antes de ejecutarlo:
-- `E2E_APP_URL`, `E2E_SUPABASE_URL`, `E2E_ANON_KEY`;
-- `E2E_A_EMAIL` / `E2E_A_PASSWORD`: cuenta ficticia **con** acceso;
-- `E2E_B_EMAIL` / `E2E_B_PASSWORD`: cuenta ficticia **sin** acceso;
-- `E2E_REDIRECT_URI`.
+Ese id es lo único que se usa: tu correo no aparece en el código ni en la configuración.
 
-## Activación en staging
+**4. Publicar el código dormido.** Fusiona `feat/lidomare-mcp` en `main`.
+- Sin variables nuevas no cambia nada. El smoke test lo comprueba: todo lo del MCP responde 404.
+- Tras el despliegue, comprueba que `https://app-lidomare.vercel.app/.well-known/oauth-authorization-server` sigue dando 404.
 
-1. Crea un proyecto Supabase de staging (o una rama) con el esquema de producción y **sin datos reales**. Crea dos cuentas ficticias.
-2. Aplica, por orden:
-   - `20261214120000_notas_entrenador.sql`;
-   - `20261214130000_mcp_solo_lectura.sql`, leyendo sus `WARNING`;
-   - si procede, `20261214140000_get_acwr_seguro.sql`.
+**5. Activar solo para ti.** En Vercel → proyecto → Settings → Environment Variables → Production, añade:
+- `MCP_ENABLED` = `true`
+- `MCP_PILOT_USER_IDS` = el id del paso 3
 
-   Ejecuta la auditoría.
-3. En JWT Keys, migra a ES256.
-4. En Authentication → OAuth Server:
-   - actívalo;
-   - ruta de autorización `/oauth/consent`;
-   - Site URL igual al dominio de staging, sin barra final;
-   - activa el registro dinámico.
-5. Comprueba con curl que `https://<ref>.supabase.co/.well-known/oauth-authorization-server/auth/v1` devuelve 200 con `S256` y `registration_endpoint`.
-6. Variables del despliegue de staging (no en el repositorio):
-   ```
-   MCP_ENABLED=true
-   MCP_ALLOWED_REDIRECT_HOSTS=claude.ai,chatgpt.com
-   MCP_PUBLIC_URL=https://<dominio-staging>     # si difiere de NEXT_PUBLIC_SITE_URL
-   ```
-7. Habilita la cuenta ficticia A desde la ficha de cliente.
-8. Ejecuta `npm run test:e2e:mcp` contra staging.
-9. Conecta Claude y ChatGPT de verdad con la cuenta A y verifica:
-   - el consentimiento;
-   - las herramientas;
-   - la desconexión desde el perfil;
-   - la revocación por el entrenador;
-   - que B no puede.
+Comprueba que `NEXT_PUBLIC_SITE_URL` es `https://app-lidomare.vercel.app` y vuelve a desplegar. José Ferrer y el resto de clientes **no** están en la lista: no ven nada ni pueden conectarse.
 
-Solo con todo eso en verde se plantea producción, con copia de seguridad previa y decisión expresa.
+> ¿Por qué producción y no una preview? Claude y ChatGPT tienen que llegar a la URL desde internet. Las previews de Vercel suelen estar protegidas y piden iniciar sesión en Vercel, así que el asistente no puede entrar. Además, la base de datos es la misma en ambos casos. Con la lista de piloto, el efecto en producción se limita a tu cuenta.
 
-## Desviaciones conocidas y límites
+**6. Habilitar tu acceso (30 días).** En el SQL Editor:
 
-- **`aud` siempre es `authenticated`.** Supabase acepta el parámetro `resource` (RFC 8707) pero no lo pone en `aud`. Se compensa con el `client_id` vinculado por usuario y las barreras de la base de datos.
-- **El token se reenvía a PostgREST.** La especificación MCP desaconseja el «token passthrough», pero aquí es deliberado: así los datos se leen con la RLS del propio usuario y no con service role.
-- **Claude Code** (CLI) usa puertos locales aleatorios y Supabase exige coincidencia exacta del retorno, así que no está soportado. Claude web, escritorio y móvil sí.
-- **Supabase OAuth Server está en beta** y no tiene API de administración de grants. La revocación por el entrenador se hace en `mcp_access`.
-- **Auto-aprobación de Supabase.** Si el usuario ya había aprobado un asistente y el entrenador revoca y vuelve a habilitar, Supabase aprueba solo sin pasar por la pantalla, y ese asistente se queda sin datos. El usuario tiene que desconectarlo en su perfil y volver a conectarlo.
+```sql
+select public.mcp_acceso_habilitar('TU-ID'::uuid, 30, 'piloto');
+```
 
-## Qué está verificado y qué no
+También se puede hacer desde la ficha, «Habilitar 90 días», si tu cuenta es cliente Antifrágil.
 
-- **Verificado en local:**
-  - el flujo OAuth completo con DCR y PKCE contra un Supabase simulado que reproduce el comportamiento documentado;
-  - el protocolo MCP;
-  - el aislamiento y las barreras en Postgres;
-  - la revocación inmediata.
-- **Sin verificar:**
-  - el servidor OAuth real de Supabase (sin proyecto de staging);
-  - la conexión real desde Claude y ChatGPT;
-  - el esquema, las políticas y `get_acwr` reales de producción (sin acceso a la base de datos).
+Comprobaciones reales, sin datos de nadie:
+- `https://app-lidomare.vercel.app/.well-known/oauth-protected-resource/api/mcp` devuelve `resource: https://app-lidomare.vercel.app/api/mcp`.
+- `curl -i -X POST https://app-lidomare.vercel.app/api/mcp` devuelve 401 con `WWW-Authenticate`.
+- Con la clave anónima pública, Supabase tiene que rechazar las funciones del MCP con un error de permiso:
+  ```bash
+  curl -s -X POST 'https://<REF>.supabase.co/rest/v1/rpc/mcp_acceso_estado' \
+    -H 'apikey: <ANON_KEY>' -H 'content-type: application/json' \
+    -d '{"p_user_id":"00000000-0000-4000-8000-000000000000"}'
+  ```
+- En la app, Perfil muestra «Conectar con IA» con la dirección. En otra cuenta de cliente no aparece.
 
-  **No se debe prometer al cliente que conectará hasta pasar la activación en staging.**
+**7. Conectar Claude** (lo haces tú, en tu cuenta):
+1. Abre https://claude.ai/customize/connectors → «Add» → «Add custom connector».
+2. Nombre: `Lido Mare`. URL: `https://app-lidomare.vercel.app/api/mcp`. Pulsa «Add».
+3. Pulsa «Connect». Se abre Lido Mare (inicia sesión si te lo pide) y pulsa **Permitir**.
+4. En un chat nuevo, activa «Lido Mare» en el menú de herramientas y pregunta:
+   - «¿Cuál es mi récord en press banca?»
+   - «¿Qué hice en mi último entrenamiento?»
+   - «¿Cuántas series de pecho he hecho esta semana?»
+   - «¿Qué grupos musculares he entrenado menos?»
+   - «¿Cuánto he mejorado en sentadilla en los últimos 3 meses?»
+   - «¿Cómo ha evolucionado mi fuerza?»
 
-Fuentes (consultadas el 14-12-2026):
-- supabase.com/docs/guides/auth/oauth-server (getting-started, oauth-flows, token-security, mcp-authentication);
-- supabase.com/docs/guides/auth/signing-keys;
-- claude.com/docs/connectors/building/authentication;
-- developers.openai.com/apps-sdk/build/auth;
-- help.openai.com/en/articles/12584461;
-- github.com/orgs/supabase/discussions/38022.
+En el plan Free de Claude solo se admite un conector personalizado.
 
-## Coste
+**8. Conectar ChatGPT** (en el navegador del ordenador):
+1. Abre https://chatgpt.com/plugins → «+» → «Add custom MCP server». Si no aparece, activa el modo desarrollador en Settings → Apps → Advanced settings.
+2. Nombre `Lido Mare`, URL `https://app-lidomare.vercel.app/api/mcp`, autenticación OAuth.
+3. Se abre Lido Mare: **Permitir**.
+4. En un chat nuevo, elige Lido Mare en «+» y haz las mismas preguntas.
 
-- Supabase OAuth Server: sin coste adicional (beta, todos los planes). Cada usuario que conecta cuenta como MAU.
-- No se añade ningún servicio de pago.
+**9. Comprobar la revocación con los asistentes reales:**
+1. En Perfil → Conectar con IA, pulsa «Desconectar» en uno de los dos asistentes.
+2. La siguiente pregunta en ese asistente debe fallar o pedir reconectar.
+3. El otro asistente debe seguir funcionando.
+4. Vuelve a conectar el que desconectaste.
+
+**Si algo falla, anota:**
+- el mensaje exacto del asistente;
+- la hora;
+- el paso en el que ocurrió.
+
+En Vercel → Logs, filtra por `/api/oauth` y `/api/mcp`: las respuestas incluyen `error` y `error_description` OAuth y no contienen datos. Si el problema está en el registro por URL (CIMD), añade la variable `MCP_CIMD=false` y vuelve a desplegar. Los asistentes pasarán a usar el registro dinámico.
+
+## 6. Revocar y desactivar
+
+| Qué | Cómo | Efecto |
+|---|---|---|
+| El usuario desconecta un asistente | Perfil → Conectar con IA → Desconectar | Inmediato: el token y la renovación dejan de valer |
+| El entrenador revoca a un cliente | Ficha → Asistente de IA → Revocar ya (o `select public.mcp_acceso_revocar('ID'::uuid);`) | Inmediato: todas sus conexiones |
+| Apagar el MCP entero | Vercel: `MCP_ENABLED` vacío o `false`, y volver a desplegar | Todo responde 404 |
+| Deshacer la migración | `20261215110000_mcp_oauth_propio.reversion.sql` | Borra el esquema `lidomare_mcp` y las funciones `mcp_*`; no toca nada más |
+
+El acceso caduca solo en la fecha indicada (30 días en el piloto). Para renovarlo, ejecuta de nuevo `mcp_acceso_habilitar`.
+
+## 7. Habilitar a otros clientes (después del piloto)
+
+1. Añade su id a `MCP_PILOT_USER_IDS`, separado por comas, y vuelve a desplegar. Cuando se quiera abrir a todos, usa `*`. Así, el acceso de cada cliente depende solo de lo que habilite su entrenador.
+2. El entrenador abre su ficha → «Asistente de IA» → «Habilitar 90 días».
+3. El cliente ve «Conectar con IA» en su perfil y sigue los pasos.
+
+Cada cliente conecta su propio asistente, con su propia cuenta, y solo ve sus datos. José Ferrer **no** está habilitado.
+
+## 8. Límites conocidos
+
+- **El límite de peticiones (60 por minuto y usuario) es por instancia de Vercel.** Es orientativo, no global.
+- **Los menús de ChatGPT y Claude cambian con frecuencia.** Los pasos se revisaron en la documentación oficial (claude.com/docs/connectors y developers.openai.com) el 15-12-2026.
+- **`detalle_sesion` sin argumentos devuelve la sesión completada más reciente.** Si hay dos el mismo día, elige una de las dos; el asistente puede pedir otra por su `sesion_id`.
+- **Retornos (`redirect_uri`) de los asistentes:** si ChatGPT o Claude cambian el suyo, el registro falla con `invalid_redirect_uri`. Se añade con `MCP_REDIRECT_URIS_EXTRA` sin tocar código.
+- **Claude Code y MCP Inspector** usan retornos `http://localhost`. Solo se admiten con `MCP_PERMITIR_LOCALHOST=true`, desactivado por defecto.
+
+## Variables de entorno
+
+| Variable | Valor | Obligatoria |
+|---|---|---|
+| `MCP_ENABLED` | `true` para activar | Sí |
+| `MCP_PILOT_USER_IDS` | ids separados por comas, o `*` | Sí (vacía = nadie) |
+| `NEXT_PUBLIC_SITE_URL` | `https://app-lidomare.vercel.app` (ya existe) | Sí |
+| `SUPABASE_SERVICE_ROLE_KEY` | ya existe; solo la usa el servidor | Sí |
+| `MCP_CIMD` | `false` para no anunciar CIMD | No |
+| `MCP_REDIRECT_URIS_EXTRA`, `MCP_CIMD_HOSTS`, `MCP_PERMITIR_LOCALHOST`, `MCP_ALLOWED_ORIGINS`, `MCP_PUBLIC_URL` | ver `.env.example` | No |

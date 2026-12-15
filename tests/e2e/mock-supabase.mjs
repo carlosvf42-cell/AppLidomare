@@ -184,6 +184,21 @@ export function startMock(world, port = 54321) {
       return u ? send(res, 200, u) : send(res, 404, { msg: "User not found" });
     }
 
+    // ── PostgREST: RPC (solo si la prueba aporta world.rpc, p. ej. PGlite con la migración del MCP) ──
+    // Como PostgREST: el rol sale de la clave; cualquier otro Bearer que no
+    // sea un JWT conocido (p. ej. una credencial lmat_ del MCP) → 401.
+    const mRpc = p.match(/^\/rest\/v1\/rpc\/([a-z_]+)$/);
+    if (mRpc && world.rpc && req.method === "POST") {
+      const bearer = (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+      const role = bearer === world.serviceKey ? "service_role" : world.tokens.has(bearer) ? "authenticated" : bearer === world.anonKey || !bearer ? "anon" : null;
+      if (!role) return send(res, 401, { code: "PGRST301", message: "JWT could not be decoded" });
+      try {
+        return send(res, 200, await world.rpc(mRpc[1], json, role));
+      } catch (e) {
+        const code = e.code === "42501" ? 401 : e.code === "PGRST202" ? 404 : 400;
+        return send(res, code, { code: e.code ?? "XX000", message: e.message });
+      }
+    }
     // ── PostgREST ──
     const mRest = p.match(/^\/rest\/v1\/([a-z_]+)$/);
     if (mRest) {

@@ -57,8 +57,21 @@ export class FakeSupabase {
     return new Query(this, name);
   }
 
+  /** RPC: delega en `rpcImpl` (p. ej. PGlite con la migración real del MCP). */
+  rpcImpl: ((fn: string, args: Record<string, unknown>) => Promise<unknown>) | null = null;
+  async rpc(fn: string, args: Record<string, unknown> = {}) {
+    this.calls.push(`rpc:${fn}`);
+    if (!this.rpcImpl) return { data: null, error: { code: "PGRST202", message: `Could not find the function public.${fn}` } };
+    try {
+      return { data: await this.rpcImpl(fn, args), error: null };
+    } catch (e) {
+      return { data: null, error: { code: (e as { code?: string }).code ?? "XX000", message: (e as Error).message } };
+    }
+  }
+
   auth = {
     getUser: async (token?: string) => {
+      this.calls.push("auth.getUser");
       const id = token ? this.tokens.get(token) : undefined;
       const user = id ? this.users.find((u) => u.id === id) : undefined;
       if (!user) return { data: { user: null }, error: { message: "invalid JWT", status: 401 } };
@@ -144,22 +157,26 @@ class Query implements PromiseLike<{ data: unknown; error: unknown; count?: numb
     return this;
   }
   insert(rows: Row | Row[]) {
+    this.db.calls.push(`insert:${this.name}`);
     this.op = "insert";
     this.payload = Array.isArray(rows) ? rows : [rows];
     return this;
   }
   upsert(rows: Row | Row[], opts?: { onConflict?: string }) {
+    this.db.calls.push(`upsert:${this.name}`);
     this.op = "upsert";
     this.payload = Array.isArray(rows) ? rows : [rows];
     this.onConflict = opts?.onConflict ?? "id";
     return this;
   }
   update(patch: Row) {
+    this.db.calls.push(`update:${this.name}`);
     this.op = "update";
     this.patch = patch;
     return this;
   }
   delete() {
+    this.db.calls.push(`delete:${this.name}`);
     this.op = "delete";
     return this;
   }

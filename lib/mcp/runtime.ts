@@ -1,24 +1,33 @@
 import { FixedWindowLimiter } from "@/lib/auth/recovery";
-import { createAnonServerClient, createUserClient } from "@/lib/supabase/admin";
+import { createServiceClient } from "@/lib/supabase/admin";
 import { mcpConfig } from "./config";
-import { supabaseMcpData } from "./data";
+import { serviceMcpData } from "./data";
+import type { OAuthDeps } from "./oauth/endpoints";
+import { oauthStore, supabaseRpc } from "./oauth/store";
 import type { McpDeps } from "./server";
-import { remoteJwks, verifyAccessToken } from "./token";
 
-// 60 peticiones/minuto por usuario y por instancia (best effort).
-const limiter = new FixedWindowLimiter(60, 60_000);
+/**
+ * Dependencias reales. El service role SOLO se usa en el servidor: para el
+ * estado OAuth (funciones mcp_*) y para leer los entrenamientos del usuario
+ * que el token identifica. El asistente nunca lo ve.
+ */
+const porUsuario = new FixedWindowLimiter(60, 60_000);
+const porIp = new FixedWindowLimiter(30, 60_000);
 
-/** Dependencias reales: JWKS de Supabase, getUser y RPC con el token del usuario (RLS). */
+export const store = () => oauthStore(supabaseRpc(createServiceClient()));
+
 export function productionDeps(): McpDeps {
   const cfg = mcpConfig();
+  const db = cfg.enabled ? createServiceClient() : null;
   return {
     cfg,
-    verify: (token) => verifyAccessToken(token, cfg, remoteJwks(cfg.supabaseUrl)),
-    confirmSession: async (token) => {
-      const { data, error } = await createAnonServerClient().auth.getUser(token);
-      return !error && !!data.user;
-    },
-    dataFor: (token) => supabaseMcpData(createUserClient(token)),
-    rateLimit: (key) => limiter.take(key),
+    identify: (hash) => oauthStore(supabaseRpc(db!)).validar(hash),
+    dataFor: (who) => serviceMcpData(db!, who.user_id),
+    rateLimit: (key) => porUsuario.take(key),
   };
+}
+
+export function oauthDeps(): OAuthDeps {
+  const cfg = mcpConfig();
+  return { cfg, store: cfg.enabled ? store() : (null as never), rateLimit: (k) => porIp.take(k) };
 }

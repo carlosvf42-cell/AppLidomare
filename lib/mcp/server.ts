@@ -1,12 +1,17 @@
-import type { McpConfig } from "./config";
+import { enPiloto, SCOPE, type McpConfig } from "./config";
 import type { McpData } from "./data";
-import type { McpIdentity, VerifyResult } from "./token";
+import type { Identidad } from "./oauth/store";
+import { PREFIX, sha256hex } from "./oauth/util";
 import { runTool, ToolInputError, TOOLS } from "./tools";
 
 /**
  * Servidor MCP mínimo, sin estado, sobre Streamable HTTP (respuestas JSON,
- * sin SSE). Solo POST con JSON-RPC 2.0. Autorización OAuth 2.1 delegada en
- * Supabase Auth; este servidor es el "resource server" (RFC 9728).
+ * sin SSE). Solo POST con JSON-RPC 2.0. Es el "resource server" (RFC 9728)
+ * del servidor de autorización OAuth 2.1 de la propia app.
+ *
+ * En CADA petición: token opaco del MCP → validado en la base de datos
+ * (vigente, conexión no revocada, acceso habilitado y no caducado) → usuario
+ * del piloto → datos SOLO de ese usuario.
  */
 
 export const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -15,10 +20,9 @@ const MAX_BODY = 64 * 1024;
 
 export type McpDeps = {
   cfg: McpConfig;
-  verify: (token: string | null) => Promise<VerifyResult>;
-  /** Comprueba en Supabase Auth que la sesión del token sigue viva (logout/revocación). */
-  confirmSession: (token: string) => Promise<boolean>;
-  dataFor: (token: string, identity: McpIdentity) => McpData;
+  /** Busca el hash del token en la base de datos. null = no válido. */
+  identify: (tokenHash: string) => Promise<Identidad | null>;
+  dataFor: (identity: Identidad) => McpData;
   rateLimit?: (key: string) => boolean;
 };
 
@@ -34,7 +38,7 @@ function json(status: number, body: unknown, extra: Record<string, string> = {})
 const quote = (s: string) => s.replace(/["\\]/g, "");
 
 function authChallenge(cfg: McpConfig, status: 401 | 403, error?: string, description?: string) {
-  const parts = [`resource_metadata="${cfg.resourceMetadataUrl}"`];
+  const parts = [`resource_metadata="${cfg.resourceMetadataUrl}"`, `scope="${SCOPE}"`];
   if (error) parts.push(`error="${error}"`);
   if (description) parts.push(`error_description="${quote(description)}"`);
   return json(status, { error: error ?? "unauthorized", error_description: description ?? "Se requiere autorización" }, { "www-authenticate": `Bearer ${parts.join(", ")}` });
@@ -72,12 +76,19 @@ export async function handleMcp(req: Request, deps: McpDeps): Promise<Response> 
     return r;
   };
 
-  // 1. Identidad: solo del token verificado.
+  // 1. Identidad: solo del token, validado en la base de datos.
   const token = bearer(req);
-  const v = await deps.verify(token);
-  if (!v.ok) return withCors(token ? authChallenge(cfg, v.status, v.error, v.description) : authChallenge(cfg, 401));
-  if (!(await deps.confirmSession(token!))) return withCors(authChallenge(cfg, 401, "invalid_token", "Sesión revocada o caducada"));
-  if (deps.rateLimit && !deps.rateLimit(v.identity.sub)) return withCors(json(429, { error: "rate_limited" }, { "retry-after": "60" }));
+  if (!token) return withCors(authChallenge(cfg, 401));
+  if (!token.startsWith(PREFIX.access) || token.length > 200) return withCors(authChallenge(cfg, 401, "invalid_token", "Token no válido"));
+  let who: Identidad | null;
+  try {
+    who = await deps.identify(sha256hex(token));
+  } catch {
+    return withCors(json(503, { error: "temporarily_unavailable" }, { "retry-after": "5" }));
+  }
+  if (!who || who.resource !== cfg.resource) return withCors(authChallenge(cfg, 401, "invalid_token", "Token caducado, revocado o no válido"));
+  if (!enPiloto(cfg, who.user_id)) return withCors(authChallenge(cfg, 403, "insufficient_scope", "El acceso para asistentes no está disponible para esta cuenta"));
+  if (deps.rateLimit && !deps.rateLimit(who.user_id)) return withCors(json(429, { error: "rate_limited" }, { "retry-after": "60" }));
 
   // 2. Transporte.
   const pv = req.headers.get("mcp-protocol-version");
@@ -99,16 +110,7 @@ export async function handleMcp(req: Request, deps: McpDeps): Promise<Response> 
   const id = m.id;
   if (!(typeof id === "string" || typeof id === "number")) return withCors(rpcError(null, -32600, "id no válido", 400));
 
-  // 3. Autorización de datos: acceso habilitado, no revocado ni caducado,
-  //    con training:read y este client_id (comprobado en la base de datos).
-  const data = deps.dataFor(token!, v.identity);
-  let ok = false;
-  try {
-    ok = await data.accessOk();
-  } catch {
-    return withCors(rpcError(id, -32603, "Error interno"));
-  }
-  if (!ok) return withCors(authChallenge(cfg, 403, "insufficient_scope", "Acceso MCP no habilitado, revocado o caducado para esta cuenta"));
+  const data = deps.dataFor(who);
 
   const params = (m.params && typeof m.params === "object" ? m.params : {}) as Json;
   switch (m.method) {
@@ -120,7 +122,7 @@ export async function handleMcp(req: Request, deps: McpDeps): Promise<Response> 
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: "lidomare-entrenos", title: "Lido Mare · mis entrenamientos", version: "1.0.0" },
           instructions:
-            "Acceso de solo lectura a las sesiones y estadísticas de entrenamiento del usuario autenticado. No hay herramientas de escritura. El 1RM es siempre una estimación.",
+            "Acceso de SOLO LECTURA a los entrenamientos del usuario que ha autorizado la conexión (sesiones, series, récords, volumen, progreso). No hay herramientas de escritura ni datos de otras personas. Cada resultado incluye fecha_hoy para interpretar «esta semana» o «hace 3 meses». El 1RM es siempre una estimación. Empieza por resumen_entrenamiento si la pregunta es general.",
         })
       );
     }

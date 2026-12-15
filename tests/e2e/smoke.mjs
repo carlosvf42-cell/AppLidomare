@@ -248,19 +248,18 @@ try {
     const otro = await (await get(`/api/admin/antifragil/${IDS.clientB}/notas`, { token: "tok-trainer" })).json();
     eq(otro.notas.length, 0, "las notas de A no aparecen en B");
   });
-  await check("MCP desactivado por defecto: /api/mcp y metadatos → 404", async () => {
-    const r = await fetch(`${BASE}/api/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer tok-a" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  await check("MCP desactivado por defecto: /api/mcp, metadatos y OAuth → 404", async () => {
+    const r = await fetch(`${BASE}/api/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer lmat_x" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
     eq(r.status, 404, "/api/mcp");
-    eq((await get("/.well-known/oauth-protected-resource/api/mcp")).status, 404, "metadatos");
-    eq((await get("/.well-known/oauth-protected-resource")).status, 404, "metadatos raíz");
+    for (const p of ["/.well-known/oauth-protected-resource/api/mcp", "/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server"]) eq((await get(p)).status, 404, p);
+    for (const p of ["/api/oauth/register", "/api/oauth/token", "/api/oauth/revoke"]) eq((await post(p, {})).status, 404, p);
   });
-  await check("consentimiento OAuth: exige sesión (vuelve tras login); con MCP apagado no autoriza", async () => {
-    eq(loc(await get("/oauth/consent?authorization_id=abc")), "/login?next=%2Foauth%2Fconsent%3Fauthorization_id%3Dabc");
-    eq((await get("/oauth/consent?authorization_id=abc", { cookie: "tok-a" })).status, 200);
-    eq((await get("/api/oauth/acceso?authorization_id=abc", { token: "tok-a" })).status, 404, "MCP apagado");
-    const ap = await post("/api/oauth/autorizar", { authorization_id: "abc", decision: "aprobar" }, "tok-a");
-    eq(ap.status, 404, "aprobar con MCP apagado");
-    eq((await get("/api/oauth/acceso?authorization_id=abc")).status, 401, "anónimo");
+  await check("Conectar con IA: oculto con el MCP apagado; la autorización exige sesión", async () => {
+    eq((await get("/api/oauth/conexiones", { token: "tok-a" })).status, 404, "conexiones");
+    eq(loc(await get("/oauth/authorize?client_id=abc")), "/login?next=%2Foauth%2Fauthorize%3Fclient_id%3Dabc");
+    eq((await get("/api/oauth/solicitud?client_id=abc", { token: "tok-a" })).status, 404, "MCP apagado");
+    eq((await post("/api/oauth/autorizar", { client_id: "abc", decision: "aprobar" }, "tok-a")).status, 404, "aprobar con MCP apagado");
+    eq((await get("/api/oauth/solicitud?client_id=abc")).status, 401, "anónimo");
   });
   await check("no se invoca ninguna función de IA", async () => {
     eq(world.functionCalls ?? 0, 0);
