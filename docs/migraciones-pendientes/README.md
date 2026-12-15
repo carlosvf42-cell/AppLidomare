@@ -19,3 +19,7 @@ Cómo aplicarla:
    ```
    Debe devolver 0.
 4. Abre la ficha de un cliente: «Notas privadas» ya permite añadir notas.
+
+## 20261215100000_get_acwr_solo_propio.sql
+
+Corrección de seguridad: `get_acwr` solo devuelve datos de quien la llama. No toca datos. Tiene reversión exacta (`…reversion.sql`). Procedimiento completo con copia de seguridad, auditoría, verificación y reversión en [`docs/seguridad/get_acwr.md`](../seguridad/get_acwr.md).
