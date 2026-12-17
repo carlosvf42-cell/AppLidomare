@@ -72,6 +72,11 @@ describe("proxyDecision", () => {
     });
     expect(d("/", false)).toEqual({ action: "redirect", to: "/login" });
   });
+  it("conserva la revisión de importación al iniciar sesión y volver", () => {
+    const next = "/oauth/importar?id=51515151-5151-4515-8515-515151515151";
+    expect(d("/oauth/importar", false, next.split("?").slice(1).map(x=>"?"+x).join(""))).toEqual({action:"redirect",to:"/login?next="+encodeURIComponent(next)});
+    expect(d("/login", true, "", next)).toEqual({action:"redirect",to:next});
+  });
   it("con sesión en /login → destino seguro", () => {
     expect(d("/login", true, "", "//evil.test")).toEqual({ action: "redirect", to: "/" });
     expect(d("/login", true, "", "/admin/antifragil")).toEqual({ action: "redirect", to: "/admin/antifragil" });

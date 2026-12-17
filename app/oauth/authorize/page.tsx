@@ -18,7 +18,7 @@ type Estado =
   | { k: "cargando" }
   | { k: "error"; msg: string }
   | { k: "no-permitido"; asistente: string; motivo: string; volver: string }
-  | { k: "pedir"; asistente: string; retorno: string }
+  | { k: "pedir"; asistente: string; retorno: string; importa: boolean; opcionImportar: boolean }
   | { k: "enviando" };
 
 function Autorizar() {
@@ -32,6 +32,7 @@ function Autorizar() {
     return o;
   }, [sp]);
   const supabase = useMemo(() => createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!), []);
+  const [incluirImportacion, setIncluirImportacion] = useState(false);
   const [estado, setEstado] = useState<Estado>({ k: "cargando" });
 
   async function token() {
@@ -51,7 +52,7 @@ function Autorizar() {
         window.location.href = j.redirect_url;
         return;
       }
-      if (r.ok && j.estado === "pedir") return setEstado({ k: "pedir", asistente: j.asistente, retorno: j.retorno });
+      if (r.ok && j.estado === "pedir") return setEstado({ k: "pedir", asistente: j.asistente, retorno: j.retorno, importa: j.importa === true, opcionImportar: j.opcion_importar === true });
       if (r.ok && j.estado === "no-permitido") return setEstado({ k: "no-permitido", asistente: j.asistente, motivo: j.motivo, volver: j.redirect_url });
       setEstado({ k: "error", msg: j.error ?? "La solicitud no es válida o ha caducado. Vuelve a conectar desde el asistente." });
     })().catch(() => vivo && setEstado({ k: "error", msg: "No se pudo cargar la solicitud." }));
@@ -67,7 +68,7 @@ function Autorizar() {
     const r = await fetch("/api/oauth/autorizar", {
       method: "POST",
       headers: { Authorization: `Bearer ${t ?? ""}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ ...params, decision: aprobar ? "aprobar" : "denegar" }),
+      body: JSON.stringify({ ...params, decision: aprobar ? "aprobar" : "denegar", ...(estado.k === "pedir" && estado.opcionImportar && incluirImportacion ? { incluir_importacion: true } : {}) }),
     }).catch(() => null);
     const j = r ? await r.json().catch(() => ({})) : {};
     if (!r?.ok || typeof j.redirect_url !== "string") return setEstado({ k: "error", msg: j.error ?? "No se pudo completar. Vuelve a intentarlo desde el asistente." });
@@ -101,10 +102,14 @@ function Autorizar() {
               quiere <strong>leer</strong> tus entrenamientos de Lido Mare para responder a tus preguntas: sesiones, series, pesos, récords, volumen y progreso.
             </p>
             <ul className="text-xs space-y-1" style={{ color: "rgba(255,255,255,0.55)", fontFamily: FONT, lineHeight: 1.5 }}>
-              <li>· Solo lectura: no podrá crear, cambiar ni borrar nada.</li>
+              <li>{estado.importa ? "· También podrá preparar imports de una sesión. Solo tú puedes guardarla tras revisar los datos aquí en Lido Mare. No podrá cambiar ni borrar sesiones." : "· Solo lectura: no podrá crear, cambiar ni borrar nada."}</li>
               <li>· Solo tus datos: no verá a otras personas, ni notas de tu entrenador, ni datos de salud.</li>
               <li>· Puedes desconectarlo cuando quieras en Perfil → Conectar con IA.</li>
             </ul>
+            {estado.opcionImportar && <label className="flex items-start gap-2 text-sm text-white">
+              <input type="checkbox" checked={incluirImportacion} onChange={(e)=>setIncluirImportacion(e.target.checked)} />
+              <span>Permitir también que prepare entrenamientos para que yo los revise y guarde.</span>
+            </label>}
             <p className="text-[11px]" style={{ color: "rgba(255,255,255,0.35)", fontFamily: FONT, wordBreak: "break-all" }}>Volverás a: {estado.retorno}</p>
             <div className="flex gap-2">
               <button type="button" onClick={() => decidir(false)} className={`flex-1 ${boton}`} style={secundario}>

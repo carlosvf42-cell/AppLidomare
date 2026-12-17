@@ -54,6 +54,27 @@ const sc = async (token: string, name: string, args: unknown = {}) => {
   return r.body.result.structuredContent;
 };
 
+describe("importación autorizada", () => {
+  it("una autorización nueva con alcance explícito ofrece solo la preparación, no la confirmación", async () => {
+    const cfgImport = cfgDe({ MCP_IMPORT_USER_IDS: IDS.clientA });
+    const nuevo = await conectar(cfgImport, w.store, IDS.clientA, undefined, "entrenos:leer entrenos:importar");
+    let received: unknown;
+    const d = deps({cfg:cfgImport, prepararImportacion:async (_hash,payload)=>{received=payload; return {id:"preview-id"};}});
+    const names = async (token:string) => (await rpc(token,"tools/list",{},d)).body.result.tools.map((t:{name:string})=>t.name);
+    expect(await names(A.access)).not.toContain("preparar_importacion_entreno");
+    expect(await names(B.access)).not.toContain("preparar_importacion_entreno");
+    expect(await names(nuevo.access)).toContain("preparar_importacion_entreno");
+    const payload={fecha:"2026-03-10",duracion_minutos:41,ejercicios:[{nombre:"Press banca",series:[{repeticiones:8,peso:45},{repeticiones:9}]}]};
+    const callInvalid=await call(nuevo.access,"preparar_importacion_entreno",{...payload,user_id:IDS.clientB},d);
+    expect(callInvalid.body.error.code).toBe(-32602);
+    expect(received).toBeUndefined();
+    const res=await call(nuevo.access,"preparar_importacion_entreno",payload,d);
+    expect(res.body.result.structuredContent).toMatchObject({estado:"pendiente_de_confirmacion", revisar_en:`${SITE}/oauth/importar?id=preview-id`});
+    expect(received).toMatchObject({ejercicios:[{series:[{peso:45},{peso:null}]}]});
+    expect((await call(nuevo.access,"confirmar_importacion_entreno",{},d)).body.error.code).toBe(-32602);
+  });
+});
+
 describe("autenticación en cada petición", () => {
   it("anónimo → 401 con WWW-Authenticate (metadatos del recurso y scope)", async () => {
     const r = await rpc(null, "initialize", { protocolVersion: "2025-06-18" });

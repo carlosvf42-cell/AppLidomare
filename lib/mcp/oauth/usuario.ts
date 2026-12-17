@@ -1,4 +1,4 @@
-import { enPiloto, type McpConfig } from "../config";
+import { enPiloto, IMPORT_SCOPE, puedeImportar, type McpConfig } from "../config";
 import { denegar, emitirCodigo, paramsDe, validarSolicitud } from "./authorize";
 import type { OAuthStore } from "./store";
 
@@ -22,9 +22,10 @@ export async function verSolicitud(cfg: McpConfig, store: OAuthStore, userId: st
   if (!cfg.enabled) return { status: 404, body: { error: "No disponible" } };
   const v = await validarSolicitud(paramsDe(q), cfg, store, fetchImpl);
   if (!v.ok) return "redirect_url" in v ? { status: 200, body: { estado: "redirigir", redirect_url: v.redirect_url } } : { status: 400, body: { error: v.error } };
-  const motivo = await elegible(cfg, store, userId);
+  const importa = v.s.scope.split(" ").includes(IMPORT_SCOPE);
+  const motivo = (importa && !puedeImportar(cfg, userId)) ? NO_DISPONIBLE : await elegible(cfg, store, userId);
   if (motivo) return { status: 200, body: { estado: "no-permitido", asistente: v.s.asistente, motivo, redirect_url: denegar(v.s, cfg) } };
-  return { status: 200, body: { estado: "pedir", asistente: v.s.asistente, retorno: new URL(v.s.redirectUri).host } };
+  return { status: 200, body: { estado: "pedir", asistente: v.s.asistente, retorno: new URL(v.s.redirectUri).host, ...(importa ? { importa: true } : {}), ...(!q.has("scope") && puedeImportar(cfg,userId) ? { opcion_importar: true } : {}) } };
 }
 
 export async function decidirSolicitud(cfg: McpConfig, store: OAuthStore, userId: string, body: Record<string, unknown>, fetchImpl?: typeof fetch): Promise<R> {
@@ -33,9 +34,12 @@ export async function decidirSolicitud(cfg: McpConfig, store: OAuthStore, userId
   const v = await validarSolicitud(paramsDe(body), cfg, store, fetchImpl);
   if (!v.ok) return "redirect_url" in v ? { status: 200, body: { redirect_url: v.redirect_url } } : { status: 400, body: { error: v.error } };
   if (body.decision === "denegar") return { status: 200, body: { redirect_url: denegar(v.s, cfg) } };
-  const motivo = await elegible(cfg, store, userId);
+  const importa = v.s.scope.split(" ").includes(IMPORT_SCOPE);
+  const motivo = (importa && !puedeImportar(cfg, userId)) ? NO_DISPONIBLE : await elegible(cfg, store, userId);
   if (motivo) return { status: 403, body: { error: motivo } };
-  const r = await emitirCodigo(v.s, userId, cfg, store);
+  if (body.incluir_importacion === true && (Object.prototype.hasOwnProperty.call(body, "scope") || !puedeImportar(cfg,userId))) return { status: 403, body: { error: "No se puede ampliar el permiso de esta solicitud." } };
+  const permiso = body.incluir_importacion === true ? { ...v.s, scope: `${v.s.scope} ${IMPORT_SCOPE}` } : v.s;
+  const r = await emitirCodigo(permiso, userId, cfg, store);
   return r.ok ? { status: 200, body: { redirect_url: r.redirect_url } } : { status: 403, body: { error: r.error } };
 }
 

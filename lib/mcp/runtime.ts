@@ -1,3 +1,4 @@
+import { ToolInputError } from "./tools";
 import { FixedWindowLimiter } from "@/lib/auth/recovery";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { mcpConfig } from "./config";
@@ -23,6 +24,12 @@ export function productionDeps(): McpDeps {
     cfg,
     identify: (hash) => oauthStore(supabaseRpc(db!)).validar(hash),
     dataFor: (who) => serviceMcpData(db!, who.user_id),
+    prepararImportacion: async (hash, payload) => {
+      const { data, error } = await db!.rpc("mcp_importacion_preparar", { p_access_hash: hash, p_entreno: payload });
+      if (error?.code === "P0001") throw new ToolInputError(error.message);
+      if (error) throw error;
+      return data;
+    },
     rateLimit: (key) => porUsuario.take(key),
   };
 }

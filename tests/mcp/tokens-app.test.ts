@@ -17,6 +17,7 @@ const cliente = await import("@/app/api/admin/antifragil/[userId]/route");
 const sesion = await import("@/app/api/admin/antifragil/[userId]/sesiones/[sesionId]/route");
 const conexiones = await import("@/app/api/oauth/conexiones/route");
 const acceso = await import("@/app/api/admin/antifragil/[userId]/mcp-acceso/route");
+const importacion = await import("@/app/api/oauth/importar/route");
 const solicitud = await import("@/app/api/oauth/solicitud/route");
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -45,6 +46,16 @@ describe("credenciales del MCP en las rutas de la app", () => {
       expect((await call(conexiones.DELETE, req("/x", { method: "DELETE", token: t }))).status).toBe(401);
     }
     expect(w.world.calls).toEqual([]);
+  });
+  it("ni siquiera un token con permiso de importación puede confirmar en la app", async () => {
+    on({MCP_IMPORT_USER_IDS: IDS.clientA});
+    const write = await conectar(cfgDe({MCP_PILOT_USER_IDS:IDS.clientA,MCP_IMPORT_USER_IDS:IDS.clientA}),w.store,IDS.clientA,undefined,"entrenos:leer entrenos:importar");
+    w.world.calls.length=0;
+    const url="/api/oauth/importar?id=51515151-5151-4515-8515-515151515151";
+    expect((await call(importacion.GET,req(url,{token:write.access}))).status).toBe(401);
+    expect((await call(importacion.POST,req(url,{method:"POST",token:write.access}))).status).toBe(401);
+    expect(w.world.calls).toEqual([]);
+    expect((await call(importacion.POST,req(url,{method:"POST",token:TOKENS.clientB}))).status).toBe(404);
   });
   it("no puede descartar un entreno en curso (acción destructiva)", async () => {
     const S = "51515151-5151-4515-8515-515151515151";

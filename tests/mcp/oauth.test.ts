@@ -101,6 +101,17 @@ describe("solicitud de autorización", () => {
     const r = await ver(await base());
     expect(r.body).toEqual({ estado: "pedir", asistente: "Claude", retorno: "claude.ai" });
   });
+  it("sin scope, ofrece importación al titular del piloto y exige optar explícitamente", async () => {
+    const cfgImport = cfgDe({MCP_IMPORT_USER_IDS: IDS.clientA});
+    const p = await base();
+    expect((await ver(p,IDS.clientA,cfgImport)).body.opcion_importar).toBe(true);
+    expect((await ver({...p,scope:"entrenos:leer"},IDS.clientA,cfgImport)).body.opcion_importar).toBeUndefined();
+    expect((await decidirSolicitud(cfgImport,w.store,IDS.clientA,{...p,scope:"entrenos:leer",incluir_importacion:true,decision:"aprobar"})).status).toBe(403);
+    const verifier=newSecret("v");
+    const approved=await decidirSolicitud(cfgImport,w.store,IDS.clientA,{...p,code_challenge:pkceChallenge(verifier),incluir_importacion:true,decision:"aprobar"});
+    const code=new URL(String(approved.body.redirect_url)).searchParams.get("code")!;
+    expect((await tokenReq(cfgImport,w.store,{grant_type:"authorization_code",code,redirect_uri:CLAUDE_CB,code_verifier:verifier,client_id:p.client_id,resource:RESOURCE})).body.scope).toBe("entrenos:leer entrenos:importar");
+  });
   it("cliente desconocido o retorno no registrado → error en pantalla, NUNCA redirección", async () => {
     for (const over of [{ client_id: "lmcl_inventado" }, { redirect_uri: "https://evil.example/cb" }, { redirect_uri: CHATGPT_CB }] as Record<string, string>[]) {
       const r = await ver(await base(over));

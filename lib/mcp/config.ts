@@ -10,6 +10,7 @@ export type McpConfig = {
   enabled: boolean;
   /** Origen público de la app, sin barra final (p. ej. https://app-lidomare.vercel.app) */
   site: string;
+  importUsers?: Set<string>;
   /** Emisor OAuth (= site) */
   issuer: string;
   /** URL del recurso protegido: <site>/api/mcp */
@@ -31,6 +32,7 @@ export type McpConfig = {
 };
 
 export const SCOPE = "entrenos:leer";
+export const IMPORT_SCOPE = "entrenos:importar";
 export const SCOPES_SUPPORTED = [SCOPE, "offline_access"];
 export const ACCESS_TTL = 3600; // 1 h
 export const REFRESH_TTL = 30 * 86_400; // 30 días (rota en cada uso)
@@ -63,6 +65,7 @@ export function mcpConfig(env: Record<string, string | undefined> = process.env)
   return {
     enabled: env.MCP_ENABLED === "true" && !!site && hayPiloto,
     site,
+    importUsers: new Set(list(env.MCP_IMPORT_USER_IDS).filter((x) => UUID_RE.test(x)).map((x) => x.toLowerCase())),
     issuer: site,
     resource: `${site}/api/mcp`,
     resourceMetadataUrl: `${site}/.well-known/oauth-protected-resource/api/mcp`,
@@ -79,14 +82,22 @@ export function enPiloto(cfg: McpConfig, userId: string): boolean {
   return cfg.enabled && (cfg.pilot === "*" || cfg.pilot.has(userId.toLowerCase()));
 }
 
+export function puedeImportar(cfg: McpConfig, userId: string): boolean {
+  return enPiloto(cfg, userId) && cfg.importUsers?.has(userId.toLowerCase()) === true;
+}
+
+export function scopesSupported(cfg: McpConfig) {
+  return cfg.importUsers?.size ? [...SCOPES_SUPPORTED, IMPORT_SCOPE] : SCOPES_SUPPORTED;
+}
+
 /** RFC 9728: el recurso y su servidor de autorización (la propia app). */
 export function protectedResourceMetadata(cfg: McpConfig) {
   return {
     resource: cfg.resource,
     authorization_servers: [cfg.issuer],
-    scopes_supported: SCOPES_SUPPORTED,
+    scopes_supported: scopesSupported(cfg),
     bearer_methods_supported: ["header"],
-    resource_name: "Lido Mare · mis entrenamientos (solo lectura)",
+    resource_name: cfg.importUsers?.size ? "Lido Mare · mis entrenamientos" : "Lido Mare · mis entrenamientos (solo lectura)",
   };
 }
 
@@ -104,7 +115,7 @@ export function authorizationServerMetadata(cfg: McpConfig) {
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none"],
     revocation_endpoint_auth_methods_supported: ["none"],
-    scopes_supported: SCOPES_SUPPORTED,
+    scopes_supported: scopesSupported(cfg),
     authorization_response_iss_parameter_supported: true,
     client_id_metadata_document_supported: cfg.cimd,
     service_documentation: `${cfg.site}/perfil`,

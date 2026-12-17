@@ -105,7 +105,7 @@ export async function tokenReq(cfg: McpConfig, store: OAuthStore, p: Record<stri
 }
 
 /** Recorrido OAuth completo como lo hace un asistente: DCR → consentimiento → código → tokens. */
-export async function conectar(cfg: McpConfig, store: OAuthStore, userId: string, redirect = CLAUDE_CB) {
+export async function conectar(cfg: McpConfig, store: OAuthStore, userId: string, redirect = CLAUDE_CB, scope = "entrenos:leer offline_access") {
   const clientId = await registrar(cfg, store, redirect);
   const verifier = newSecret("v");
   const state = newSecret("st");
@@ -116,7 +116,7 @@ export async function conectar(cfg: McpConfig, store: OAuthStore, userId: string
     code_challenge: pkceChallenge(verifier),
     code_challenge_method: "S256",
     state,
-    scope: "entrenos:leer offline_access",
+    scope,
     resource: RESOURCE,
     decision: "aprobar",
   });

@@ -1,7 +1,8 @@
-import { enPiloto, SCOPE, type McpConfig } from "./config";
+import { enPiloto, IMPORT_SCOPE, puedeImportar, SCOPE, type McpConfig } from "./config";
 import type { McpData } from "./data";
 import type { Identidad } from "./oauth/store";
 import { PREFIX, sha256hex } from "./oauth/util";
+import { IMPORT_TOOL, validarImportacion } from "./importWorkout";
 import { runTool, ToolInputError, TOOLS } from "./tools";
 
 /**
@@ -23,6 +24,7 @@ export type McpDeps = {
   /** Busca el hash del token en la base de datos. null = no válido. */
   identify: (tokenHash: string) => Promise<Identidad | null>;
   dataFor: (identity: Identidad) => McpData;
+  prepararImportacion?: (hash: string, payload: ReturnType<typeof validarImportacion>) => Promise<{id:string} | null>;
   rateLimit?: (key: string) => boolean;
 };
 
@@ -111,6 +113,7 @@ export async function handleMcp(req: Request, deps: McpDeps): Promise<Response> 
   if (!(typeof id === "string" || typeof id === "number")) return withCors(rpcError(null, -32600, "id no válido", 400));
 
   const data = deps.dataFor(who);
+  const importa = puedeImportar(cfg, who.user_id) && who.scope.split(" ").includes(IMPORT_SCOPE) && !!deps.prepararImportacion;
 
   const params = (m.params && typeof m.params === "object" ? m.params : {}) as Json;
   switch (m.method) {
@@ -122,17 +125,23 @@ export async function handleMcp(req: Request, deps: McpDeps): Promise<Response> 
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: "lidomare-entrenos", title: "Lido Mare · mis entrenamientos", version: "1.0.0" },
           instructions:
-            "Acceso de SOLO LECTURA a los entrenamientos del usuario que ha autorizado la conexión (sesiones, series, récords, volumen, progreso). No hay herramientas de escritura ni datos de otras personas. Cada resultado incluye fecha_hoy para interpretar «esta semana» o «hace 3 meses». El 1RM es siempre una estimación. Empieza por resumen_entrenamiento si la pregunta es general.",
+            (importa ? "Puedes preparar una importación para que el titular la confirme en Lido Mare. Nunca puedes guardar, modificar ni borrar por tu cuenta. " : "") + "Acceso de SOLO LECTURA a los entrenamientos del usuario que ha autorizado la conexión (sesiones, series, récords, volumen, progreso). No hay acceso a datos de otras personas. Cada resultado incluye fecha_hoy para interpretar «esta semana» o «hace 3 meses». El 1RM es siempre una estimación. Empieza por resumen_entrenamiento si la pregunta es general.",
         })
       );
     }
     case "ping":
       return withCors(rpcResult(id, {}));
     case "tools/list":
-      return withCors(rpcResult(id, { tools: TOOLS }));
+      return withCors(rpcResult(id, { tools: importa ? [...TOOLS, IMPORT_TOOL] : TOOLS }));
     case "tools/call": {
       const name = typeof params.name === "string" ? params.name : "";
       try {
+        if (name === IMPORT_TOOL.name && importa) {
+          const preview = await deps.prepararImportacion!(sha256hex(token), validarImportacion(params.arguments));
+          if (!preview) throw new ToolInputError("No se pudo preparar la importación.");
+          const out = { ...preview, estado: "pendiente_de_confirmacion", revisar_en: `${cfg.site}/oauth/importar?id=${encodeURIComponent(preview.id)}` };
+          return withCors(rpcResult(id, { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out }));
+        }
         const r = await runTool(name, params.arguments, data);
         return withCors(rpcResult(id, { content: [{ type: "text", text: JSON.stringify(r.structured) }], structuredContent: r.structured, isError: false }));
       } catch (e) {

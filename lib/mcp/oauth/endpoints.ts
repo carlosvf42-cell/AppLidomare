@@ -1,4 +1,4 @@
-import { ACCESS_TTL, REFRESH_TTL, SCOPE, SCOPES_SUPPORTED, type McpConfig } from "../config";
+import { ACCESS_TTL, REFRESH_TTL, SCOPE, IMPORT_SCOPE, SCOPES_SUPPORTED, scopesSupported, type McpConfig } from "../config";
 import { mismoRecurso } from "./authorize";
 import type { OAuthStore } from "./store";
 import { asistenteDeRetorno, clientIdOf, isVerifier, newSecret, oauthError, PREFIX, readParams, sha256hex } from "./util";
@@ -117,7 +117,7 @@ export async function handleRegister(req: Request, d: OAuthDeps): Promise<Respon
         token_endpoint_auth_method: "none",
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
-        scope: SCOPES_SUPPORTED.join(" "),
+        scope: (typeof m.scope === "string" && m.scope.split(/\s+/).includes(IMPORT_SCOPE) ? scopesSupported(d.cfg) : SCOPES_SUPPORTED).join(" "),
       },
       { status: 201, headers: { "cache-control": "no-store" } }
     )

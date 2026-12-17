@@ -222,3 +222,19 @@ Cada cliente conecta su propio asistente, con su propia cuenta, y solo ve sus da
 | `SUPABASE_SERVICE_ROLE_KEY` | ya existe; solo la usa el servidor | Sí |
 | `MCP_CIMD` | `false` para no anunciar CIMD | No |
 | `MCP_REDIRECT_URIS_EXTRA`, `MCP_CIMD_HOSTS`, `MCP_PERMITIR_LOCALHOST`, `MCP_ALLOWED_ORIGINS`, `MCP_PUBLIC_URL` | ver `.env.example` | No |
+
+### Piloto separado: importar una sola sesión de fuerza
+
+Requiere aplicar primero `20261217110000_mcp_importar_entreno.sql` y añadir únicamente el titular autorizado a `MCP_IMPORT_USER_IDS` (sin comodín, además del piloto de lectura vigente). Las conexiones existentes siguen siendo de solo lectura. El asistente debe solicitar expresamente `scope=entrenos:leer entrenos:importar` al reconectar y el titular debe aceptar ese permiso. Si el asistente no pide ningún alcance, el titular que esté en el piloto de importación puede activar la casilla adicional en Lido Mare (sin marcar inicialmente); si el asistente pide explícitamente solo lectura, se respeta esa solicitud.
+
+El asistente llama solo a `preparar_importacion_entreno`. Devuelve una revisión privada de 15 minutos. El titular abre el enlace de Lido Mare, comprueba los datos y pulsa **Confirmar y guardar entrenamiento**. El asistente no puede confirmar, corregir ni borrar nada; su token no sirve en la pantalla de confirmación. No se duplica una importación ya confirmada ni una sesión completada del mismo titular de origen usuario con el mismo día y todas las series idénticas. Tras confirmar se elimina el detalle de la vista previa y se conserva la huella y la referencia a la sesión. Las vistas previas sin confirmar no se pueden usar tras 15 minutos y se limpian en la siguiente solicitud del titular.
+
+Ejemplo de entrada canónica:
+
+```json
+{"fecha":"2026-12-10","duracion_minutos":33,"ejercicios":[{"nombre":"Press banca","series":[{"repeticiones":10,"peso":45},{"repeticiones":8,"peso":null}]}]}
+```
+
+Para Rocky/Lido con `sesiones[0].fuerza`: si el archivo trae más de una sesión, identifica primero la elegida. Conserva su fecha ISO y duración entera en minutos (null si se desconoce). Agrupa solo series de fuerza completadas por nombre de catálogo (`nombre`), ordena por `numero_serie` y convierte cada serie a `{repeticiones, peso}`; usa null si falta peso, no cero, y no inventes repeticiones. No envíes identificadores del cliente, sesión, catálogo o registros del archivo. Nombres ambiguos o inexistentes deben aclararse con el usuario, no adivinarse. No se admiten cardio, wellness, valoraciones o notas en este piloto.
+
+Prueba local de SQL sin datos reales: `node tests/e2e/mcp-import-local.mjs`. Para apagar el piloto retira `MCP_IMPORT_USER_IDS`; no se borran sesiones. La reversión SQL retira vistas previas y funciones de importación, sin cambiar lecturas ni sesiones ya creadas.

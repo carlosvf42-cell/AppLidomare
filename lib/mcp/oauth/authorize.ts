@@ -1,4 +1,4 @@
-import { CODE_TTL, SCOPE, type McpConfig } from "../config";
+import { CODE_TTL, IMPORT_SCOPE, SCOPE, type McpConfig } from "../config";
 import { esClientIdUrl, resolverCimd } from "./cimd";
 import type { OAuthStore } from "./store";
 import { asistenteDeRetorno, isChallenge, newSecret, PREFIX, sha256hex } from "./util";
@@ -67,7 +67,9 @@ export async function validarSolicitud(p: Params, cfg: McpConfig, store: OAuthSt
   if (p.response_type !== "code") return err("unsupported_response_type", "Solo response_type=code");
   if (p.code_challenge_method !== "S256" || !isChallenge(p.code_challenge)) return err("invalid_request", "PKCE S256 obligatorio");
   if (p.resource && !mismoRecurso(p.resource, cfg)) return err("invalid_target", "Recurso desconocido");
-  return { ok: true, s: { clientId: cliente.client_id, asistente, redirectUri, challenge: p.code_challenge, scope: SCOPE, resource: cfg.resource, state } };
+  const wantsImport = (p.scope ?? "").split(/\s+/).includes(IMPORT_SCOPE);
+  if (wantsImport && !cfg.importUsers?.size) return err("invalid_scope", "Importación no disponible");
+  return { ok: true, s: { clientId: cliente.client_id, asistente, redirectUri, challenge: p.code_challenge, scope: wantsImport ? `${SCOPE} ${IMPORT_SCOPE}` : SCOPE, resource: cfg.resource, state } };
 }
 
 /** Tras el consentimiento: código de un solo uso, ligado a usuario, cliente, retorno y PKCE. */
